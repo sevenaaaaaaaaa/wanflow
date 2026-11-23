@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-11-23 · 收尾五项（v0.2.7）
+
+**1. 导入写入失败不再冒充「未变化」**（`scanner.rs`）
+`stmt.execute(...).unwrap_or(0)` 之后把 0 当成未变化 → 照片没入库却报「全部未变」。现在 `Counts` 加 `failed`，`ScanSummary` 加 `failed`，界面回执写「N 张没能入库」。测试用 SQLite 触发器 `RAISE(ABORT)` 让写入必失败，断言 `failed == 2 && unchanged == 0`。
+
+**2. 导出清单不再静默**（`export.rs`）
+`save_manifest` 改返回 `Result`；失败时写进 `ExportSummary.manifest_error` 并通过 `on_error` 告诉用户「照片已复制，但下次可能重复」。另加 `manifest_unreadable()`：目标目录里已有清单但解析失败时提示一次，避免把它当空清单继续导出。
+
+**3. Esc 栈补齐**（`App.vue closeTop`）
+`showWanpack` / `showFamily` 之前漏了，只能点 ✕。现在按「调色板 → 灯箱 → 重复/擂台 → 整库包 → 家人 → 智能精选 → …」顺序关闭。`ConfirmDialog` 与 SmartPanel 预览都在 capture 阶段拦截 Esc，不会被上层抢走。
+
+**4. 搜索结果可点开**（`SmartPanel.vue`）
+结果卡片从 `div` 改成 `button`（可 Tab、可回车），点击打开面板内预览：大图 + 文件名 + 拍摄时间 + 相似度，Esc 或点空白关闭。
+
+**5. 容量清理**
+- `wanpack::prune_backups(cache, 3)`：启动时只保留最近 3 份 `wanflow.db.bak-<ts>`（连同其 -wal/-shm），其他文件一律不碰；测试验证 5 份删 2 份、无关文件保留。
+- `thumbs::gc_unreferenced(conn, dir, 86400)`：扫描收尾时清理「media 不再引用且超过 24 小时」的 .jpg；被引用的绝不删，太新的先留着（可能还在事务里）；取消的扫描不清理。
+
+**验证**：`cargo test` 85 passed / 0 failed / 2 ignored；`npm run build` 通过；0.2.7 已安装并启动。
+
+**别踩**
+- 清理类操作只认自己命名出来的模式，别扩大成目录级删除。
+- `gc_unreferenced` 的「24 小时」是新旧判据：扫描期间刚生成的缩略图不能被删，否则正在入库的照片会指向空文件。
+
 ## 2026-11-23 · P1 四项（v0.2.6）
 
 **时间口径（最重要）**
