@@ -945,6 +945,6 @@ sqlite3 ~/Library/Caches/com.wanflow.app/wanflow.db \
 **没做 / 已知**
 - 前端仍无测试框架，这三处只有 build + 代码走查；真机要走一遍：面板里点「加入选区」→ Dock 出现、数量对；历史抽屉点中间那条 → 回执报步数、○/● 立刻变；Esc 之后网格里 Shift+← 能缩选区；有选区时按 P 应作用于整个选区。
 - 导入 / 打包 / 导出 / 换库不在撤销范围（抽屉里已写明），本轮没有扩展撤销覆盖面。
-- 已提交：`bb68d39`（代码）+ `de6f090`（收工记录）+ `461fbf1`（版本抬到 0.2.8）。dmg 已出：`src-tauri/target/release/bundle/dmg/WanFlow_0.2.8_aarch64.dmg`，18,001,545 B（17.17 MiB），sha256 `bff1fc0f0dbf916076a7ca3f…`；未签名/未公证，与 0.2.3 那轮一致。
+- 已提交：`bb68d39`（代码）+ `de6f090`（收工记录）+ `461fbf1`（版本抬到 0.2.8）。dmg 已出：`src-tauri/target/release/bundle/dmg/WanFlow_0.2.8_aarch64.dmg`，18,001,545 B（17.17 MiB），sha256 `bff1fc0f0dbf916076a7ca3f…`；未签名/未公证，与 0.2.3 那轮一致。标签 `v0.2.8` 已打（annotated，指向 `ee3ee70`，**本地未推送**）；`/Applications/WanFlow.app` 已换成 0.2.8（旧版备份 `/tmp/WanFlow.app.bak-20261123-224800`）。
 
 **回滚**：`git checkout -- src-tauri/src/commands.rs src-tauri/src/lib.rs src/App.vue src/api.ts src/components/HistoryDrawer.vue src/components/PhotoGrid.vue src/components/SmartPanel.vue src/styles.css`（纯代码改动，无库结构变更）。
