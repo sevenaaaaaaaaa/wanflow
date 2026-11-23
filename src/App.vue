@@ -21,8 +21,11 @@ import ExportModal from "./components/ExportModal.vue";
 import WanpackModal from "./components/WanpackModal.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import Storyline from "./components/Storyline.vue";
+import TaskProgress from "./components/TaskProgress.vue";
+import ConfirmDialog from "./components/ConfirmDialog.vue";
 import type { Cmd } from "./types";
 import Icon from "./components/Icon.vue";
+import { errText } from "./errors";
 
 // —— 库状态 ——
 const items = ref<MediaItem[]>([]);
@@ -44,6 +47,21 @@ const lightboxIdx = ref<number | null>(null);
 // —— 扫描与分析 ——
 const scan = ref<ScanStatus>({ running: false, phase: "", done: 0, total: 0, current: "" });
 const analyze = ref<ScanStatus>({ running: false, phase: "", done: 0, total: 0, current: "" });
+// 后端事件里的摘要是 Rust 结构体直出（snake_case），与 api.ts 的类型不是同一来源
+interface ScanDone {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  images: number;
+  videos: number;
+  dup_groups: number | null;
+}
+interface AnalyzeDone {
+  scored: number;
+  bursts: number;
+  suggestions: number;
+}
 const suggestionCount = ref(0);
 let scanTimer: number | undefined;
 let unlisteners: (() => void)[] = [];
@@ -107,6 +125,8 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "reject", label: "淘汰" },
 ];
 
+const loadError = ref("");
+
 async function refresh() {
   loading.value = true;
   try {
@@ -123,6 +143,10 @@ async function refresh() {
     stats.value = await api.stats();
     tags.value = await api.listTags();
     refreshSuggestionCount();
+    loadError.value = "";
+  } catch (e) {
+    // 不要静默：读库失败时如果不清空判断，界面会回到欢迎页，用户会以为照片被删了
+    loadError.value = errText(e);
   } finally {
     loading.value = false;
   }
@@ -173,15 +197,27 @@ function pollScan() {
 
 async function runAnalyze() {
   if (analyze.value.running) return;
+  // 事件是异步回来的：先乐观置位，否则用户连点两下，第二下会撞上「已有任务」
+  analyze.value = { running: true, phase: "准备中", done: 0, total: 0, current: "" };
   try {
     await api.analyzeAll();
   } catch (e) {
-    showToast(`分析失败: ${e}`);
+    analyze.value = { running: false, phase: "", done: 0, total: 0, current: "" };
+    showToast(`分析没有开始：${errText(e)}`);
   }
 }
 
 function setFilter(f: Filter) {
   filter.value = f;
+  selection.value = new Set();
+  refresh();
+}
+
+// 空结果的一条出路：把「筛选 / 标签 / 只看重复」全部复位
+function resetFilters() {
+  filter.value = "all";
+  tagFilter.value = null;
+  dupOnly.value = false;
   selection.value = new Set();
   refresh();
 }
@@ -255,7 +291,10 @@ function announce(msg: string) {
   undoTimer = window.setTimeout(() => (undoToast.value = null), 5000);
 }
 
-function showToast(msg: string, steps = 1) {
+// 注意：默认不给「撤销」按钮。以前默认 steps=1，于是「导入失败」「检查更新」这类
+// 与撤销毫无关系的提示也挂着一个可点的「撤销」，用户为了关提示点一下就把上一步显影撤了。
+// 只有真正可撤销的动作（显影、打标签…）才显式传步数。
+function showToast(msg: string, steps = 0) {
   undoSteps.value = steps;
   redoSteps.value = 1;
   announce(msg);
@@ -452,21 +491,45 @@ onMounted(async () => {
   try {
     unlisteners = await Promise.all([
       listen<ScanStatus>("analyze://progress", (e) => (analyze.value = e.payload)),
-      listen("analyze://done", async () => {
+      listen<AnalyzeDone>("analyze://done", async (e) => {
         analyze.value = { running: false, phase: "完成", done: 0, total: 0, current: "" };
         await refresh();
-        showToast("质量分析完成，初筛建议已生成");
+        const s = e.payload;
+        // 说清「做了多少」，而不是只说「完成」
+        const bits: string[] = [];
+        if (s?.scored) bits.push(`评了 ${s.scored} 张`);
+        if (s?.bursts) bits.push(`${s.bursts} 组连拍`);
+        if (s?.suggestions) bits.push(`${s.suggestions} 条初筛建议`);
+        showToast(bits.length ? `质量分析完成：${bits.join(" · ")}` : "质量分析完成，没有需要新分析的图片");
       }),
       listen<string>("analyze://error", async (e) => {
         analyze.value = { running: false, phase: e.payload, done: 0, total: 0, current: "" };
-        showToast(`分析失败: ${e.payload}`);
+        showToast(`分析没有完成：${errText(e.payload)}`);
+      }),
+      listen<ScanDone>("scan://done", async (e) => {
+        const s = e.payload;
+        const err = scan.value.phase && scan.value.phase !== "完成" ? scan.value.phase : "";
+        await refresh();
+        if (err) return; // 失败由 pollScan 统一提示，避免两条 toast 打架
+        if (!s) return;
+        // 导入完成必须有回执：以前是静默刷新，用户不知道到底进了多少张
+        const bits: string[] = [];
+        if (s.inserted) bits.push(`新增 ${s.inserted} 张`);
+        if (s.updated) bits.push(`更新 ${s.updated} 张`);
+        if (s.skipped) bits.push(`跳过 ${s.skipped} 个`);
+        if (s.dup_groups) bits.push(`${s.dup_groups} 组重复`);
+        if (!bits.length) {
+          showToast(s.unchanged ? `没有新照片（${s.unchanged} 张之前就导入过）` : "没有发现可导入的照片");
+        } else {
+          showToast(`导入完成：${bits.join(" · ")}`);
+        }
       }),
       listen("clip://done", async () => {
         await refresh();
         showToast("AI 任务完成");
       }),
       listen<string>("clip://error", async (e) => {
-        showToast(`AI 任务失败: ${e.payload}`);
+        showToast(`AI 任务失败: ${errText(e.payload)}`);
       }),
     ]);
   } catch {
@@ -485,6 +548,10 @@ onUnmounted(() => {
 
 const progressPct = computed(() =>
   scan.value.total > 0 ? Math.round((scan.value.done / scan.value.total) * 100) : 0,
+);
+// 分析以前用固定的 30% 假动画，用户看不出到底跑到哪；后端其实一直在发真实的 done/total
+const analyzePct = computed(() =>
+  analyze.value.total > 0 ? Math.max(2, Math.round((analyze.value.done / analyze.value.total) * 100)) : 6,
 );
 
 // —— 顶栏：默认隐入纸面；顶边悬停 / 网格视图 / 任务进行中时浮出 ——
@@ -576,17 +643,35 @@ function topbarLeave() {
     </div>
 
     <!-- 扫描 / 分析进度：1px 发丝 -->
+    <!-- 扫描 / 分析进度：顶部发丝条留给「一眼看见」，右下角卡片给出可读的百分比 -->
     <div class="scanbar" v-if="scan.running || progressPct > 0">
       <div :style="{ width: scan.running ? Math.max(progressPct, 2) + '%' : '100%' }"></div>
     </div>
-    <div class="hint" v-if="scan.running" style="padding: var(--sp-5) var(--sp-16); font-family: var(--font-mono); font-size: var(--fs-1)">
-      {{ scan.phase }} · {{ scan.done }}/{{ scan.total }} · {{ scan.current }}
-    </div>
     <div class="scanbar" v-if="analyze.running">
-      <div style="width: 30%" class="analyze-anim"></div>
+      <div :style="{ width: analyzePct + '%' }"></div>
     </div>
-    <div class="hint" v-if="analyze.running" style="padding: var(--sp-5) var(--sp-16); font-size: var(--fs-1)">
-      {{ analyze.phase }} · {{ analyze.current }}
+    <TaskProgress
+      v-if="scan.running"
+      title="正在导入照片 / 视频"
+      :phase="scan.phase"
+      :done="scan.done"
+      :total="scan.total"
+      :current="scan.current"
+    />
+    <TaskProgress
+      v-else-if="analyze.running"
+      title="正在分析画质"
+      :phase="analyze.phase"
+      :done="analyze.done"
+      :total="analyze.total"
+      :current="analyze.current"
+    />
+
+    <!-- 读库失败：不许装成空库 -->
+    <div class="load-error" role="alert" v-if="loadError">
+      <Icon name="alert" :size="14" />
+      <span>读取照片库失败：{{ loadError }}</span>
+      <button class="ghost" @click="refresh()">重试</button>
     </div>
 
     <!-- 主区域 -->
@@ -615,6 +700,7 @@ function topbarLeave() {
       @star="star"
       @dup="(g: number) => (dupGroup = g)"
       @arena="(g: number) => (arenaGroup = g)"
+      @reset-filters="resetFilters"
     />
 
     <!-- 底部 Dock：统计 / 选区动作栏 + 命令入口 -->
@@ -765,5 +851,8 @@ function topbarLeave() {
       <button v-if="undoSteps > 0" @click="undo(undoSteps)">撤销</button>
       <button style="color: var(--text-3)" @click="undoToast = null">✕</button>
     </div>
+
+    <!-- 全局二次确认（移除来源 / 删除精选集 / 删除家人…） -->
+    <ConfirmDialog />
   </div>
 </template>

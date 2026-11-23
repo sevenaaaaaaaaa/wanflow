@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, fmtTime, type BatchTimeSpec, type TimeDiffRow } from "../api";
+import { errText } from "../errors";
 
 const props = defineProps<{ ids: number[] }>();
 const emit = defineEmits<{ close: []; applied: [label: string] }>();
@@ -42,7 +43,7 @@ async function preview() {
   try {
     diff.value = await api.batchTimePreview(spec.value);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     previewing.value = false;
   }
@@ -57,7 +58,7 @@ async function apply() {
     emit("applied", label);
     emit("close");
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     applying.value = false;
   }

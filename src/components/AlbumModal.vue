@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api, type AlbumItem } from "../api";
+import { errText } from "../errors";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ ids: number[] }>();
@@ -20,7 +21,7 @@ async function load() {
     albums.value = await api.listAlbums();
     if (picked.value === null && albums.value.length) picked.value = albums.value[0].id;
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   }
 }
 
@@ -34,7 +35,7 @@ async function create() {
     emit("applied", `已新建「${name}」，收进 ${props.ids.length} 张`);
     emit("close");
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -56,7 +57,7 @@ async function add() {
     );
     emit("close");
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }

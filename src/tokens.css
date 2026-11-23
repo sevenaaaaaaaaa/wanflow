@@ -17,6 +17,8 @@
   --surface-3: #242a27;
   /* 文字四级：正文与次要文字都要 ≥4.5:1 */
   --text-1: #f1f4f1;
+  /* 深色底（缩略图上的浮动按钮 / 角标）专用的浅色文字，与主题无关 */
+  --on-dark: #f4f6f4;
   --text-2: #c8cfc9;
   --text-3: #a6afa8;
   --text-4: #8b948d;
@@ -56,6 +58,7 @@
   --surface-2: #ffffff;
   --surface-3: #efefe8;
   --text-1: #0f172a;
+  --on-dark: #f4f6f4;
   --text-2: #334155;
   --text-3: #475569;
   --text-4: #64748b;

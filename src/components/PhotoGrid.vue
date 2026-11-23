@@ -20,6 +20,8 @@ const emit = defineEmits<{
   decide: [ids: number[], decision: "keep" | "reject" | "pending"];
   star: [ids: number[], stars: number];
   range: [ids: number[]];
+  /** 空结果时给用户一条出路：清掉筛选/标签/只看重复 */
+  resetFilters: [];
 }>();
 
 // —— 自实现虚拟网格 ——
@@ -185,7 +187,9 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
       <p>加载中…</p>
     </div>
     <div v-else-if="items.length === 0" class="empty">
-      <p>当前过滤条件下没有照片</p>
+      <p>当前筛选下没有照片</p>
+      <p class="sub">可能是筛选太窄，或者标签/只看重复还开着。</p>
+      <button class="primary" style="margin-top: var(--sp-10)" @click="emit('resetFilters')">显示全部照片</button>
     </div>
     <div class="grid-inner" :style="heightStyle" v-else>
       <div

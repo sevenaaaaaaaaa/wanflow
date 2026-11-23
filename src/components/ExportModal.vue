@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errText } from "../errors";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -94,7 +95,7 @@ async function preview() {
   try {
     plan.value = await api.exportPreview(opts.value);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     previewing.value = false;
   }
@@ -107,7 +108,7 @@ async function apply() {
   try {
     await api.exportApply(opts.value);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
     running.value = false;
   }
 }

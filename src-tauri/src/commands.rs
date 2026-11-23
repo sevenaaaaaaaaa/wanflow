@@ -374,10 +374,33 @@ fn with_scan_conn(
             return;
         }
     };
-    match run(&mut conn) {
+    // 扫描线程里有多处 expect()（磁盘满、库被锁时会炸）。一旦 panic 逃出去，
+    // finish_scan 就不会执行，running 永远为 true —— 之后每次导入都被
+    // 「已有导入/扫描在进行中」拒绝，用户只能强杀 App。这里兜住 panic 并必定收尾。
+    match run_guarded(|| run(&mut conn)) {
         Ok(summary) => finish_scan(&app, summary, String::new()),
         Err(e) => finish_scan(&app, ScanSummary::default(), e),
     }
+}
+
+/// 跑一个可能 panic 的任务，把 panic 变成 Err —— 保证调用方一定会走到收尾逻辑。
+fn run_guarded<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(r) => r,
+        Err(payload) => Err(panic_text(payload)),
+    }
+}
+
+/// 把 panic 载荷转成一句能写进状态栏的话。
+fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    let detail = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "未知错误".to_string()
+    };
+    format!("扫描中断（内部错误，已自动恢复，可以重试）：{detail}")
 }
 
 fn touch_source(conn: &Connection, id: i64) {
@@ -1056,24 +1079,32 @@ pub fn analyze_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), Str
                 return;
             }
         };
-        match crate::analyze::run(&mut conn, &|done, total, current| {
-            let _ = app.emit(
-                "analyze://progress",
-                ScanStatus {
-                    running: true,
-                    phase: "分析中".into(),
-                    done,
-                    total,
-                    current: current.into(),
-                },
-            );
-        }) {
-            Ok(s) => finish_analyze(
-                &app,
-                AnalyzeSummary { scored: s.scored, bursts: s.bursts, suggestions: s.suggestions },
-                String::new(),
-            ),
-            Err(e) => finish_analyze(&app, AnalyzeSummary::default(), e),
+        // 与分析同理：panic 也必须收尾，否则 analyze.running 永远为真，
+        // 前端会一直显示「分析中」且再也点不动分析按钮。
+        let analyzed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::analyze::run(&mut conn, &|done, total, current| {
+                let _ = app.emit(
+                    "analyze://progress",
+                    ScanStatus {
+                        running: true,
+                        phase: "分析中".into(),
+                        done,
+                        total,
+                        current: current.into(),
+                    },
+                );
+            })
+        }));
+        match analyzed {
+            Ok(s) => match s {
+                Ok(s) => finish_analyze(
+                    &app,
+                    AnalyzeSummary { scored: s.scored, bursts: s.bursts, suggestions: s.suggestions },
+                    String::new(),
+                ),
+                Err(e) => finish_analyze(&app, AnalyzeSummary::default(), e),
+            },
+            Err(p) => finish_analyze(&app, AnalyzeSummary::default(), panic_text(p)),
         }
     });
     Ok(())
@@ -1269,4 +1300,39 @@ pub fn wanpack_last_swap(state: State<'_, AppState>) -> Option<crate::wanpack::S
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
     app.restart();
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn guarded_returns_value() {
+        assert_eq!(run_guarded(|| Ok::<i32, String>(7)), Ok(7));
+    }
+
+    #[test]
+    fn guarded_passes_error_through() {
+        assert_eq!(
+            run_guarded(|| Err::<i32, String>("原始错误".into())),
+            Err("原始错误".into())
+        );
+    }
+
+    /// 这是「扫描卡在 running=true」那个 bug 的回归测试：
+    /// 任务 panic 时必须变成 Err，调用方才会走到 finish_scan / finish_analyze 收尾。
+    #[test]
+    fn guarded_turns_panic_into_error() {
+        let r = run_guarded::<i32>(|| panic!("模拟磁盘满"));
+        let e = r.expect_err("panic 必须变成 Err，否则 running 永远不复位");
+        assert!(e.contains("扫描中断"), "缺少可读前缀：{e}");
+        assert!(e.contains("模拟磁盘满"), "缺少原因：{e}");
+    }
+
+    #[test]
+    fn panic_text_reads_formatted_payload() {
+        let p = std::panic::catch_unwind(|| panic!("字符串载荷 {}", 42)).unwrap_err();
+        let t = panic_text(p);
+        assert!(t.contains("字符串载荷 42"), "实际：{t}");
+    }
 }

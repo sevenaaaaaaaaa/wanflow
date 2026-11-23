@@ -2,6 +2,8 @@
 import { onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, fmtTime, type SourceItem } from "../api";
+import { errText } from "../errors";
+import { askConfirm } from "../confirm";
 import Icon from "./Icon.vue";
 
 const props = withDefaults(defineProps<{ initialTab?: "folder" | "photos" | "webdav" | "qq" | "manage" }>(), {
@@ -34,7 +36,7 @@ async function refreshSources() {
 onMounted(refreshSources);
 
 function fail(e: unknown) {
-  error.value = String(e);
+  error.value = errText(e);
   busy.value = false;
 }
 
@@ -98,8 +100,21 @@ async function rescan(id: number) {
 }
 
 async function unlink(id: number) {
-  await api.unlinkSource(id);
-  await refreshSources();
+  const src = sources.value.find((x) => x.id === id);
+  const ok = await askConfirm({
+    title: `解除来源「${src?.label ?? ""}」？`,
+    body: "只是把这个文件夹从 WanFlow 里移除，不再扫描它。",
+    reassure: "原始照片一个字节都不会被删除或移动；已做的挑选记录也保留。",
+    confirmText: "解除",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.unlinkSource(id);
+    await refreshSources();
+  } catch (e) {
+    fail(errText(e));
+  }
 }
 
 defineExpose({ refreshSources, fail });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errText } from "../errors";
 import { computed, ref } from "vue";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -75,7 +76,7 @@ async function preview() {
   try {
     plan.value = await api.wanpackPlan(dest.value);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -90,7 +91,7 @@ async function runPack() {
     packed.value = { dest: out.dest, bytes: out.packBytes, sha: out.sha256 };
     emit("done", "整库包已生成：" + out.dest);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -114,7 +115,7 @@ async function pickPack() {
   try {
     manifest.value = await api.wanpackInspect(packPath.value);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -149,7 +150,7 @@ async function runRestore() {
       emit("done", "整库已恢复：" + restored.value.dest);
     }
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -160,7 +161,7 @@ async function restartNow() {
   try {
     await api.restartApp();
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
     busy.value = false;
   }
 }

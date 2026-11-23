@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, thumbUrl, type MediaItem, type Stats } from "../api";
+import { errText } from "../errors";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ revision: number; unreviewed?: number }>();
@@ -674,7 +675,7 @@ async function load(silent = false) {
     }
   } catch (e) {
     if (silent) emit("toast", "刷新失败：" + e);
-    else error.value = String(e);
+    else error.value = errText(e);
   } finally {
     if (!silent) loading.value = false;
   }
@@ -766,7 +767,7 @@ defineExpose({ startTour });
 
     <div v-else-if="error" class="story-loading">
       <p>读不到待挑的照片：{{ error }}</p>
-      <button class="primary" @click="load">重试</button>
+      <button class="primary" @click="load()">重试</button>
     </div>
 
     <div v-else-if="!days.length" class="story-done">

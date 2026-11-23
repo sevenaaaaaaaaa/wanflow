@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api, type TagItem } from "../api";
+import { errText } from "../errors";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ ids: number[] }>();
@@ -18,7 +19,7 @@ async function load() {
   try {
     tags.value = await api.listTags();
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   }
 }
 
@@ -33,7 +34,7 @@ async function assign(name: string, remove: boolean) {
     emit("applied", label);
     await load();
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     busy.value = false;
   }

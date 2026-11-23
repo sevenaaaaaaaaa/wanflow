@@ -2,6 +2,8 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { api, thumbUrl, type ClusterItem, type FamilyIndexSummary, type FamilyMember } from "../api";
+import { askConfirm } from "../confirm";
+import { errText } from "../errors";
 
 const emit = defineEmits<{ close: []; refresh: [] }>();
 
@@ -22,27 +24,24 @@ async function refresh() {
 onMounted(async () => {
   const s = await api.clipStatus();
   ready.value = (s as any).modelsReady ?? false;
-  // 人脸模型状态单独判断：尝试列簇，若报模型缺失则提示下载
+  // 只读一次已有结果，不在这里触发全库扫脸。
+  // 以前打开面板就自动跑 familyIndexAll()，用户只是点错「家人」图标，整库 CPU 就被占满，
+  // 而且没有取消按钮 —— 扫脸必须由用户明确点「扫描」开始。
   await refresh();
-  checkFaceModels();
+  const has = await hasFaceIndex();
+  ready.value = ready.value || has;
 });
 onUnmounted(() => {
   if (timer) window.clearInterval(timer);
 });
 
-async function checkFaceModels() {
-  // 以 clusters 是否为空 + 一个轻量判定：直接尝试索引命令报错信息
+// 只读判断：已经有面孔结果就不再提示下载模型；没有也不自动扫。
+async function hasFaceIndex(): Promise<boolean> {
   try {
-    await api.familyIndexAll();
-    busy.value = true;
-    poll();
-  } catch (e) {
-    if (String(e).includes("模型还没下载")) {
-      ready.value = false;
-    } else if (String(e).includes("已有任务")) {
-      busy.value = true;
-      poll();
-    }
+    const cs = await api.familyClusters();
+    return Array.isArray(cs) && cs.length > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -72,7 +71,7 @@ async function indexFaces() {
     await api.familyIndexAll();
     poll();
   } catch (e) {
-    fail(String(e));
+    fail(errText(e));
   }
 }
 
@@ -91,7 +90,7 @@ async function register() {
     await refresh();
     emit("refresh");
   } catch (e) {
-    fail(String(e));
+    fail(errText(e));
   }
 }
 
@@ -101,9 +100,22 @@ async function assignTo(cluster: number, personId: number) {
 }
 
 async function removeMember(personId: number) {
-  await api.familyRemove(personId);
-  await refresh();
-  emit("refresh");
+  const m = members.value.find((x) => x.id === personId);
+  const ok = await askConfirm({
+    title: `移除家人「${m?.name ?? ""}」？`,
+    body: "只是取消这个人的名字和「按人筛选」能力。",
+    reassure: "照片不会被删除，其他人也不会受影响。",
+    confirmText: "移除",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.familyRemove(personId);
+    await refresh();
+    emit("refresh");
+  } catch (e) {
+    fail(errText(e));
+  }
 }
 </script>
 
@@ -126,7 +138,7 @@ async function removeMember(personId: number) {
           <b>{{ m.name }}</b>
           <span class="hint">{{ m.photoCount }} 张照片</span>
           <span class="spacer"></span>
-          <button style="padding: var(--sp-3) var(--sp-8); color: var(--danger-ink)" @click="removeMember(m.id)">取消</button>
+          <button style="padding: var(--sp-3) var(--sp-8); color: var(--danger-ink)" @click="removeMember(m.id)">移除</button>
         </div>
       </div>
 

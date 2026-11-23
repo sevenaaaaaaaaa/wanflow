@@ -2,6 +2,8 @@
 import { onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { api, fmtTime, thumbUrl, type AlbumItem, type AiStatus, type ScoredMedia } from "../api";
+import { errText } from "../errors";
+import { askConfirm } from "../confirm";
 
 const emit = defineEmits<{ close: []; refresh: [] }>();
 
@@ -52,7 +54,7 @@ async function downloadModels() {
     await api.clipDownload();
     pollClip("模型下载完成");
   } catch (e) {
-    fail(String(e));
+    fail(errText(e));
   }
 }
 
@@ -63,7 +65,7 @@ async function buildIndex() {
     await api.embedAll();
     pollClip("语义索引完成");
   } catch (e) {
-    fail(String(e));
+    fail(errText(e));
   }
 }
 
@@ -98,7 +100,7 @@ async function doSearch() {
     searchResults.value = await api.semanticSearch(searchQuery.value, 60);
     searchDone.value = true;
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   }
 }
 
@@ -112,7 +114,7 @@ async function doSelect() {
     selectParsed.value = `理解：挑 ${r.parsedCount} 张「${r.parsedText}」`;
     selectAlbumName.value = selectPrompt.value.slice(0, 20);
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   }
 }
 
@@ -128,7 +130,7 @@ async function saveAlbum() {
     await refreshAlbums();
     emit("refresh");
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   }
 }
 
@@ -140,7 +142,7 @@ async function doAgent() {
     const r = await api.agentSelect(agentPrompt.value);
     agentResult.value = { items: r.items, reason: r.reason, model: r.model };
   } catch (e) {
-    error.value = String(e);
+    error.value = errText(e);
   } finally {
     agentBusy.value = false;
   }
@@ -152,8 +154,21 @@ async function openAlbumDetail(a: AlbumItem) {
 }
 
 async function removeAlbum(id: number) {
-  await api.deleteAlbum(id);
-  await refreshAlbums();
+  const a = albums.value.find((x) => x.id === id);
+  const ok = await askConfirm({
+    title: `删除精选集「${a?.name ?? ""}」？`,
+    body: `会解散这个精选集（里面 ${a?.count ?? 0} 张照片的收录关系）。`,
+    reassure: "照片本身不会被删除，挑选结果也还在，可以重新组一个精选集。",
+    confirmText: "删除精选集",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteAlbum(id);
+    await refreshAlbums();
+  } catch (e) {
+    fail(errText(e));
+  }
 }
 </script>
 
