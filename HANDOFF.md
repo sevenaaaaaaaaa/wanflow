@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-11-23 · P0 六项（v0.2.5）
+
+**背景**：上一轮把可用性问题整理成 `docs/PLAN-usability-v0.2.4.md`，P0 是「不修就继续失去信任」的六件事。这一轮逐项做完。
+
+**做完什么**
+1. **长任务可取消**：`AppState` 加 `cancel_scan` / `cancel_analyze`（`Arc<AtomicBool>`）；`scanner::scan_core/ingest_paths/ingest_rows` 与分析各 pass 多一个 `should_stop: &dyn Fn() -> bool`，在块边界（扫描 64 张、分析 50 张）检查；新命令 `cancel_task(kind)`；收尾复位标志，避免下一轮一开就被当成已取消。取消时**跳过去重分组**（全表重算正是用户想逃离的），摘要带 `cancelled`。
+   - 为什么不用「progress 返回 bool」：`progress` 同时被 `query_osxphotos` 与 `webdav::list_recursive` 复用，改返回类型会把两处签名一起拖下水；独立 `should_stop` 更小、语义更清楚。
+   - 前端：`TaskProgress` 加「停止」按钮与「正在停止…」，`App.vue` 两个回调 + `scan://done` / `analyze://done` 区分「跑完」与「自己停的」。
+2. **打包/恢复异步**：三个命令改 `async` + `spawn_blocking`，`State` 先取出 `cache_dir` 再 `drop(state)`（否则借用跨 await 不 Send）；`wanpack` 新增 `pack_with_progress` / `restore_with_progress` / `restore_to_pending_with_progress`，旧函数保留并转调空回调，测试无需改；阶段通过 `wanpack://progress` 推给界面。
+3. **打包不再预删旧包**：原来 `overwrite` 时先 `remove_file(dest)` 再写；现在只做 `overwrite` 校验，写 `.partial` 成功后 `rename` 原子替换。
+4. **换库备份保留 WAL**：旧库 `-wal` / `-shm` 以前直接删（备份缺最近提交）；现在改名成 `<backup>-wal` / `<backup>-shm`，备份自洽、打开时自动回放。
+5. **启动不再闪退**：`db::init` 失败改为 `app.dialog().message(...).blocking_show()`，写明原因、库路径、两条出路，然后再返回 Err。
+6. **导出不撑爆内存**：`copy_one` 先判断非 JPEG → 直接 `fs::copy` 流式；JPEG 才读内存改写 EXIF。
+
+**验证**
+- `cargo test`：80 passed / 0 failed / 2 ignored（新增 3 条：`cancel_stops_between_chunks_and_keeps_committed_work`、`failed_repack_keeps_old_package`、`swap_backup_keeps_wal_and_recent_commits`，另加 `video_is_copied_byte_identical_without_buffering`）。
+- `npm run build`：通过。
+- 已安装 0.2.5 到 `/Applications`（见收尾记录）。
+
+**别踩**
+- `should_stop` 必须在**块边界**检查，别放进 `par_iter` 里逐张检查：并行块中途退出会留下与其他块不一致的计数。
+- 取消后 `dup_groups = None`，前端不要当成「没有重复」展示。
+- `restore_to_pending` 的进度回调只是阶段提示，真正的失败仍靠 Result 返回，别用进度判断成功。
+
+**回滚**：`git revert <本提交>`；已安装 App 回退 `/tmp/WanFlow.app.bak-*`。
+
 ## 2026-11-23 · 可用性第一波（v0.2.4）
 
 **为什么做**：用户要求「重新复盘、规划、全面提升产品可用性」。先做了两份独立逐行审计（前端 17 个组件 + 样式；后端 21 个 .rs + 配置），
