@@ -5,6 +5,47 @@
 
 ---
 
+## 2026-11-23 · 可用性第一波（v0.2.4）
+
+**为什么做**：用户要求「重新复盘、规划、全面提升产品可用性」。先做了两份独立逐行审计（前端 17 个组件 + 样式；后端 21 个 .rs + 配置），
+按「用户会卡住 / 丢数据 / 误解」排序，而不是按改动量。完整复盘与后续路线在 `docs/PLAN-usability-v0.2.4.md`。
+
+**根因（四条，都有行号证据）**
+1. 长任务只有「跑着」和「完成」：扫描里 8 处 `expect/unwrap`，panic 后 `finish_scan` 不执行 → `running` 永远 true → 之后导入全被拒。
+2. 反馈被一个「带撤销按钮的 toast」承包：`showToast` 默认 `steps=1`，导入失败也挂撤销；导入成功反而零回执（前端从不监听 `scan://done`）。
+3. 危险动作与普通动作同形：`取消`=删家人、`解除`=解绑来源、`删除`=解散精选集、`直接替换当前库`=复选框。
+4. 错误态伪装正常态：`refresh()` 无 catch（读库失败→空库→欢迎页）、故事线重试把 MouseEvent 当 `silent`、`DupPanel` 失败永久「加载中」。
+
+**本版改动**
+- 新增 `src/errors.ts`：15 条规则把磁盘满/无权限/库被锁/模型未下载/网络/401/损坏包等翻成「人话 + 下一步」，9 个组件全部改走它（`String(e)` 残留 0）。
+- 新增 `src/confirm.ts` + `src/components/ConfirmDialog.vue`：全局二次确认（Esc=取消、Enter=确认）；接入移除家人、解除来源、删除精选集。
+- 新增 `src/components/TaskProgress.vue`：右下角进度卡（百分比 / N-总数 / 当前文件 / 已用时间）；分析进度改真实 `done/total`（原来是固定 30% 假动画）。
+- `App.vue`：`showToast` 默认步数改 0；监听 `scan://done` 与 `analyze://done` 载荷做「导入/分析完成回执」；`refresh()` 加 catch + 顶部红条重试；分析点击即乐观置 running；接 `@reset-filters`。
+- `PhotoGrid.vue`：空结果加「显示全部照片」，一键清筛选/标签/只看重复。
+- `FamilyPanel.vue`：去掉打开面板即全库扫脸（改为只读 `familyClusters`）；成员按钮「取消」→「移除」+ 确认。
+- `styles.css` / `tokens.css`：新增 `--on-dark` token；`.cellbtn` 与缩略图角标改用它（修亮色下深底深字看不见，顺带清掉一处历史 hex）。
+- `Storyline.vue`：`@click="load"` → `@click="load()"`（重试永久无效的成因）。
+- `commands.rs`：抽出 `run_guarded()`，`with_scan_conn` 与分析任务都过它；panic 一律变成 Err → 一定走 `finish_scan`/`finish_analyze` 收尾，并给「可以重试」的人话提示。新增 4 条回归测试（含 `guarded_turns_panic_into_error`）。
+
+**验证**
+- `cargo check`：通过（41.97s，零 error）。
+- `cargo test`：见本次收尾记录（新增 4 条 guard 测试）。
+- `npm run build`：通过（CSS 77.79 kB / gzip 13.77；JS 225.87 kB / gzip 81.42）。
+
+**没做 / 已知**
+- 长任务仍不可取消（下一版 P0：`AtomicBool` + 每 64 张检查 + 进度卡「停止」）。
+- 打包/恢复仍是同步命令（主线程冻结）、重打包先删旧包、换库备份漏 WAL、导出大视频整文件读内存 —— 均已进 `PLAN-usability-v0.2.4.md` P0。
+- **时间语义待决**：入库把「本地钟面时间」当 UTC 存（`timefix.rs:54,173`），显示/分组按本地时区解读（`api.ts:476`、`Storyline.vue:150`），+08:00 下会偏 8 小时、晚间照片可能跨天。`TimeModal` 用 `Date.UTC` 与入库约定一致，不是 bug。修它要动全库显示口径与导出 EXIF 写回，属用户可见变化，本轮只记录不擅自改。
+
+**回滚**：`git revert <本提交>`；已安装 App 可回退 `/tmp/WanFlow.app.bak-*`。
+
+# HANDOFF.md —— 交接记录（只追加，不改写）
+
+> 每次停下（收工、换设备、换 agent）就在这里追加一段。最新的一段放最前面。
+> 目的：接手的人不用问任何人，就知道"上一个人为什么停在这"。
+
+---
+
 ## 交接模板（复制这段到最上面）
 
 ```
