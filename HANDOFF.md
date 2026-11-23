@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-11-23 · P1 四项（v0.2.6）
+
+**时间口径（最重要）**
+- 事实：入库把 EXIF / 文件名 / 视频容器的「钟面时间」用 `and_utc()` 编码（`timefix.rs:54,173`）；`mtime` 兜底却存真实时刻。
+- 显示侧以前用 `toLocaleString` / `getFullYear()` 按本地时区解读 → +08:00 下 EXIF 照片晚 8 小时、晚间照片跨天。
+- 决定：统一为「库内 = 钟面时间按 UTC 编码」，改显示侧与 mtime 入库，不改历史数据。
+  - `src/api.ts fmtTime`、`HistoryDrawer`、`Storyline`（parts/timeOf/sameCalDay/daySpan）全部用 UTC getter
+  - `export.rs` `local_dt` → `wall_dt`（导出文件名 + 写回 EXIF 都按钟面）
+  - `timefix.rs` 新增 `wall_clock_secs()`，mtime 兜底换算本地钟面再编码
+  - `TimeModal` 的 `Date.UTC` 本来就是这个口径，未动
+- 测试：`mtime` 断言改为「原值 + 本地偏移」；`export` 两个用例的时间戳由「靠本地跨日」改成显式的 10-05 00:00 UTC。
+
+**其它三项**
+- 危险按钮分档：`button.danger`（浅红底+描边，用于删除精选集/移除家人/解除来源）与 `button.negative`（只红字，用于可撤销的淘汰）。换库加 `askConfirm`——勾选框不等于确认。
+- 读屏/键盘：网格 cell 加 `role="option"` + `aria-selected` + 文件名/状态/星数描述；悬停快捷按钮 `tabindex="-1"`（不进 Tab 序）；命令面板 `role="listbox"/"option"`；顶栏 6 个纯图标按钮补 `aria-label`；`--focus-ring` 改 `accent-ink` 实色。
+- 智能面板：删掉读全局 `getScanStatus` 的轮询，改听 `clip://progress` / `clip://done` / `clip://error`（后端早就在发，前端一直没用）。
+
+**顺带清的账**：SmartPanel 里遗留的紫色 `#a78bfa`、`rgba(99,102,241,…)`、`#fff` 全换成 token，该文件现在零硬编码颜色。
+
+**别踩**
+- 时间口径是**数据语义约定**，任何新的时间来源都必须先转成「本地钟面时间」再存，否则又会出现两种口径。
+- 历史库（v0.2.5 及以前）里 mtime 兜底的那部分时间会按新口径早 8 小时；EXIF/文件名来源不受影响。当前机器库是空的，无影响。
+
+**验证**：`cargo test` 80 passed / 0 failed / 2 ignored；`npm run build` 通过；0.2.6 已安装并启动。
+
 ## 2026-11-23 · P0 六项（v0.2.5）
 
 **背景**：上一轮把可用性问题整理成 `docs/PLAN-usability-v0.2.4.md`，P0 是「不修就继续失去信任」的六件事。这一轮逐项做完。
