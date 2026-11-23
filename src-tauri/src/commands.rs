@@ -831,44 +831,143 @@ pub fn develop_page(
     Ok(label)
 }
 
+/// 撤销单条动作：决策 / 时间修正 / 标签都是事件式的，标记 undone 后视图自动重算。
+///
+/// 例外是「智能初筛」：它额外写了 `suggestions.status = 'applied'`，那一步不在事件流里。
+/// 只翻转 actions.undone 的话，历史抽屉说「已撤销」，建议却再也不会出现——
+/// 所以这里显式把它放回待处理；但只要这张照片身上还有别的有效决策，就不动它
+/// （否则会把用户后来自己做的选择又变回一条待处理建议）。
+fn mark_undone_conn(conn: &Connection, id: i64, kind: &str) -> Result<(), String> {
+    conn.execute("UPDATE actions SET undone = 1 WHERE id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    if kind == "suggestion_apply" {
+        conn.execute(
+            "UPDATE suggestions SET status = 'pending'
+             WHERE status = 'applied'
+               AND media_id IN (SELECT media_id FROM verdicts WHERE action_id = ?1)
+               AND media_id NOT IN (
+                   SELECT v.media_id FROM verdicts v
+                   JOIN actions a ON a.id = v.action_id AND a.undone = 0
+               )",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn mark_redone_conn(conn: &Connection, id: i64, kind: &str) -> Result<(), String> {
+    conn.execute("UPDATE actions SET undone = 0 WHERE id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    if kind == "suggestion_apply" {
+        conn.execute(
+            "UPDATE suggestions SET status = 'applied'
+             WHERE status = 'pending'
+               AND media_id IN (SELECT media_id FROM verdicts WHERE action_id = ?1)",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn undo_last_conn(conn: &Connection) -> Result<Option<String>, String> {
+    let row: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT id, label, kind FROM actions WHERE undone = 0 ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    match row {
+        Some((id, label, kind)) => {
+            mark_undone_conn(conn, id, &kind)?;
+            Ok(Some(label))
+        }
+        None => Ok(None),
+    }
+}
+
+fn redo_last_conn(conn: &Connection) -> Result<Option<String>, String> {
+    let row: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT id, label, kind FROM actions
+             WHERE undone = 1 AND id > COALESCE((SELECT MAX(id) FROM actions WHERE undone = 0), 0)
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    match row {
+        Some((id, label, kind)) => {
+            mark_redone_conn(conn, id, &kind)?;
+            Ok(Some(label))
+        }
+        None => Ok(None),
+    }
+}
+
+fn undo_to_conn(conn: &Connection, action_id: i64) -> Result<Option<String>, String> {
+    let target: Option<(i64, String, i64)> = conn
+        .query_row(
+            "SELECT id, label, undone FROM actions WHERE id = ?1",
+            [action_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    let Some((_, label, undone)) = target else {
+        return Ok(None);
+    };
+    if undone == 0 {
+        // 撤销到这一条之前：它自己和它之后的所有有效动作一起回退
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, kind FROM actions WHERE id >= ?1 AND undone = 0 ORDER BY id")
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([action_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            mapped.flatten().collect()
+        };
+        for (id, kind) in &rows {
+            mark_undone_conn(conn, *id, kind)?;
+        }
+        Ok(Some(format!("撤销 {} 步（回到「{}」之前）", rows.len(), label)))
+    } else {
+        // 点的是已撤销的一条：重做到它为止
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, kind FROM actions WHERE id <= ?1 AND undone = 1 ORDER BY id")
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([action_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            mapped.flatten().collect()
+        };
+        for (id, kind) in &rows {
+            mark_redone_conn(conn, *id, kind)?;
+        }
+        Ok(Some(format!("重做 {} 步（回到「{}」）", rows.len(), label)))
+    }
+}
+
 #[tauri::command]
 pub fn undo_last(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let conn = lock(&state.db);
-    let row: Option<(i64, String)> = conn
-        .query_row(
-            "SELECT id, label FROM actions WHERE undone = 0 ORDER BY id DESC LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok();
-    if let Some((id, label)) = row {
-        conn.execute("UPDATE actions SET undone = 1 WHERE id = ?1", [id])
-            .map_err(|e| e.to_string())?;
-        Ok(Some(label))
-    } else {
-        Ok(None)
-    }
+    undo_last_conn(&conn)
 }
 
 #[tauri::command]
 pub fn redo_last(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let conn = lock(&state.db);
-    let row: Option<(i64, String)> = conn
-        .query_row(
-            "SELECT id, label FROM actions
-             WHERE undone = 1 AND id > COALESCE((SELECT MAX(id) FROM actions WHERE undone = 0), 0)
-             ORDER BY id DESC LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .ok();
-    if let Some((id, label)) = row {
-        conn.execute("UPDATE actions SET undone = 0 WHERE id = ?1", [id])
-            .map_err(|e| e.to_string())?;
-        Ok(Some(label))
-    } else {
-        Ok(None)
-    }
+    redo_last_conn(&conn)
+}
+
+/// 历史抽屉里点某一条：撤销到这条之前，或重做到这一条。
+#[tauri::command]
+pub fn undo_to(state: State<'_, AppState>, action_id: i64) -> Result<Option<String>, String> {
+    let conn = lock(&state.db);
+    undo_to_conn(&conn, action_id)
 }
 
 #[derive(Serialize)]
@@ -1423,6 +1522,105 @@ mod guard_tests {
         let e = r.expect_err("panic 必须变成 Err，否则 running 永远不复位");
         assert!(e.contains("扫描中断"), "缺少可读前缀：{e}");
         assert!(e.contains("模拟磁盘满"), "缺少原因：{e}");
+    }
+
+    // —— 撤销模型：单步 / 回退到某一步 / 智能初筛的建议要跟着回来 ——
+
+    fn seed_conn(dir: &tempfile::TempDir) -> Connection {
+        let conn = db::init(&dir.path().join("undo.db")).unwrap();
+        for i in 1..=3 {
+            conn.execute(
+                "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash,
+                                   base_time, time_source, scanned_at)
+                 VALUES (?1, ?2, 'jpg', 'image', 0, 0, ?3, 0, 'exif', 0)",
+                rusqlite::params![format!("/tmp/u{i}.jpg"), format!("u{i}.jpg"), format!("uh{i}")],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    fn decide_conn(conn: &Connection, label: &str) -> i64 {
+        conn.execute(
+            "INSERT INTO actions(kind, label, created_at) VALUES ('decide', ?1, 0)",
+            [label],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    fn live_actions(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM actions WHERE undone = 0", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn undo_to_steps_back_through_a_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let first = decide_conn(&conn, "第一步");
+        decide_conn(&conn, "第二步");
+        decide_conn(&conn, "第三步");
+        assert_eq!(live_actions(&conn), 3);
+        let label = undo_to_conn(&conn, first).unwrap().expect("应当有回执");
+        assert!(label.contains("3 步"), "回执没报步数：{label}");
+        assert_eq!(live_actions(&conn), 0, "三条都应被标记撤销");
+    }
+
+    #[test]
+    fn undo_to_on_an_undone_entry_redoes_to_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let first = decide_conn(&conn, "第一步");
+        decide_conn(&conn, "第二步");
+        undo_to_conn(&conn, first).unwrap();
+        assert_eq!(live_actions(&conn), 0);
+        // 点最后一条 = 重做到它
+        let last: i64 = conn
+            .query_row("SELECT MAX(id) FROM actions", [], |r| r.get(0))
+            .unwrap();
+        let label = undo_to_conn(&conn, last).unwrap().expect("应当有回执");
+        assert!(label.contains("重做 2 步"), "回执不对：{label}");
+        assert_eq!(live_actions(&conn), 2);
+    }
+
+    /// 这是「抽屉写全部可撤销、智能初筛却回不来」的回归测试：
+    /// 建议的状态不在事件流里，撤销必须显式放回 pending。
+    #[test]
+    fn undoing_suggestion_apply_puts_suggestions_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let media: i64 = conn
+            .query_row("SELECT MIN(id) FROM media", [], |r| r.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO actions(kind, label, created_at) VALUES ('suggestion_apply', '智能初筛：淘汰 1 张', 0)",
+            [],
+        )
+        .unwrap();
+        let action_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO verdicts(action_id, media_id, decision, stars) VALUES (?1, ?2, 'reject', NULL)",
+            rusqlite::params![action_id, media],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO suggestions(media_id, rule, reason, proposed, status, created_at)
+             VALUES (?1, 'blur', '疑似模糊', 'reject', 'applied', 0)",
+            [media],
+        )
+        .unwrap();
+        undo_last_conn(&conn).unwrap();
+        let status: String = conn
+            .query_row("SELECT status FROM suggestions WHERE media_id = ?1", [media], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "pending", "撤销智能初筛后，建议必须回到待处理");
+        // 再重做一次，要回到 applied
+        redo_last_conn(&conn).unwrap();
+        let again: String = conn
+            .query_row("SELECT status FROM suggestions WHERE media_id = ?1", [media], |r| r.get(0))
+            .unwrap();
+        assert_eq!(again, "applied", "重做后建议应重新标记为已应用");
     }
 
     #[test]

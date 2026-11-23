@@ -84,6 +84,7 @@ pub fn run() {
             commands::develop_page,
             commands::undo_last,
             commands::redo_last,
+            commands::undo_to,
             commands::history,
             commands::batch_time_preview,
             commands::batch_time_apply,

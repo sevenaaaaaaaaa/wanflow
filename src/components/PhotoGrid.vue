@@ -19,7 +19,8 @@ const emit = defineEmits<{
   arena: [group: number];
   decide: [ids: number[], decision: "keep" | "reject" | "pending"];
   star: [ids: number[], stars: number];
-  range: [ids: number[]];
+  /** replace = 用这一段替换选区（往回缩也能减）；add = 并入现有选区 */
+  range: [ids: number[], mode: "replace" | "add"];
   /** 空结果时给用户一条出路：清掉筛选/标签/只看重复 */
   resetFilters: [];
 }>();
@@ -102,13 +103,21 @@ function moveFocus(next: number, extend: boolean) {
   focusIdx.value = idx;
   scrollIntoView(idx);
   if (extend) {
+    // 从锚点拉一段，整段替换选区：往回走就会缩小（以前只能加，缩不回去）
     const a = Math.min(anchor.value, idx);
     const b = Math.max(anchor.value, idx);
-    emit("range", props.items.slice(a, b + 1).map((m) => m.id));
+    emit("range", props.items.slice(a, b + 1).map((m) => m.id), "replace");
   } else {
     anchor.value = idx;
   }
   scrollEl.value?.focus({ preventScroll: true });
+}
+
+/** 键盘动作的对象：有选区就作用于整个选区（与底部 Dock 一致），否则作用于焦点那一张 */
+function keyTarget(): number[] {
+  if (props.selection.size > 0) return [...props.selection];
+  const m = props.items[focusIdx.value];
+  return m ? [m.id] : [];
 }
 
 function onKey(e: KeyboardEvent) {
@@ -135,13 +144,16 @@ function onKey(e: KeyboardEvent) {
     }
     case "Escape":
       e.preventDefault();
-      emit("range", []);
+      emit("range", [], "replace");
       break;
-    case "p": case "P": emit("decide", [props.items[cur].id], "keep"); break;
-    case "x": case "X": emit("decide", [props.items[cur].id], "reject"); break;
-    case "u": case "U": emit("decide", [props.items[cur].id], "pending"); break;
+    case "p": case "P": { const t = keyTarget(); if (t.length) emit("decide", t, "keep"); break; }
+    case "x": case "X": { const t = keyTarget(); if (t.length) emit("decide", t, "reject"); break; }
+    case "u": case "U": { const t = keyTarget(); if (t.length) emit("decide", t, "pending"); break; }
     default:
-      if (/^[0-5]$/.test(e.key)) emit("star", [props.items[cur].id], Number(e.key));
+      if (/^[0-5]$/.test(e.key)) {
+        const t = keyTarget();
+        if (t.length) emit("star", t, Number(e.key));
+      }
   }
 }
 
@@ -156,7 +168,7 @@ function cellClick(idx: number, m: MediaItem, e: MouseEvent) {
   } else if (e.shiftKey) {
     const a = Math.min(anchor.value, idx);
     const b = Math.max(anchor.value, idx);
-    emit("range", props.items.slice(a, b + 1).map((x) => x.id));
+    emit("range", props.items.slice(a, b + 1).map((x) => x.id), "replace");
   } else {
     emit("toggle", m.id);
     anchor.value = idx;
@@ -165,6 +177,14 @@ function cellClick(idx: number, m: MediaItem, e: MouseEvent) {
 }
 
 const heightStyle = computed(() => ({ height: `${rowCount.value * rowH.value}px` }));
+
+// 读屏靠 aria-activedescendant 跟住焦点游标：网格自己是唯一的 Tab 停留点，
+// 单元格不进 Tab 序。目标单元格没被渲染出来时不挂（否则指向不存在的 id）。
+const activeDesc = computed(() => {
+  const m = props.items[focusIdx.value];
+  if (!m) return undefined;
+  return visible.value.some((c) => c.idx === focusIdx.value) ? `wf-cell-${m.id}` : undefined;
+});
 
 function scoreClass(q: number) {
   if (q >= 70) return "good";
@@ -180,6 +200,10 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
     class="grid-scroll"
     ref="scrollEl"
     tabindex="0"
+    :role="items.length ? 'listbox' : undefined"
+    :aria-multiselectable="items.length ? true : undefined"
+    :aria-label="items.length ? '照片网格，方向键移动，空格选中' : undefined"
+    :aria-activedescendant="activeDesc"
     @scroll.passive="onScroll"
     @keydown="onKey"
   >
@@ -203,6 +227,7 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
           transform: `translate(${c.x}px, ${c.y}px)`,
         }"
         :title="c.m.filename"
+        :id="`wf-cell-${c.m.id}`"
         role="option"
         :aria-selected="selection.has(c.m.id)"
         :aria-label="`${c.m.filename}${c.m.decision ? '，已' + (c.m.decision === 'keep' ? '保留' : c.m.decision === 'reject' ? '淘汰' : '待定') : ''}${c.m.stars ? '，' + c.m.stars + ' 星' : ''}`"

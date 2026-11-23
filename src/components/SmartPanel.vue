@@ -5,7 +5,14 @@ import { api, fmtTime, thumbUrl, type AlbumItem, type AiStatus, type ScoredMedia
 import { errText } from "../errors";
 import { askConfirm } from "../confirm";
 
-const emit = defineEmits<{ close: []; refresh: [] }>();
+const emit = defineEmits<{ close: []; refresh: []; select: [ids: number[]] }>();
+
+// 面板里的结果以前只能看（点开一张大图就没了）。
+// 现在整批送进主网格的选区，接着就能用底部动作栏批量标记 / 打标签 / 导出。
+function toSelection(items: { id: number }[]) {
+  if (items.length === 0) return;
+  emit("select", items.map((i) => i.id));
+}
 
 const status = ref<AiStatus | null>(null);
 const busy = ref(false);
@@ -265,6 +272,12 @@ async function removeAlbum(id: number) {
               <span class="result-score">{{ (m.score * 100).toFixed(0) }}</span>
             </button>
           </div>
+          <div v-if="searchResults.length > 0" class="form-row" style="margin-top: var(--sp-12)">
+            <button class="primary" @click="toSelection(searchResults)">
+              <Icon name="check" :size="12" /> 加入选区（{{ searchResults.length }} 张）
+            </button>
+            <span class="hint">加进主界面的选区，接着用底部动作栏批量处理</span>
+          </div>
         </div>
 
         <!-- 智能精选 -->
@@ -302,6 +315,9 @@ async function removeAlbum(id: number) {
             <button class="primary" @click="saveAlbum">
               <Icon v-if="albumSaved" name="check" :size="12" /> {{ albumSaved ? "已保存" : "存为精选集" }}
             </button>
+            <button @click="toSelection(selectResults)">
+              加入选区（{{ selectResults.length }} 张）
+            </button>
           </div>
         </div>
 
@@ -327,6 +343,11 @@ async function removeAlbum(id: number) {
               <span class="rank">{{ i + 1 }}</span>
             </div>
           </div>
+          <div v-if="(agentResult?.items.length ?? 0) > 0" class="form-row" style="margin-top: var(--sp-12)">
+            <button class="primary" @click="toSelection(agentResult ? agentResult.items : [])">
+              <Icon name="check" :size="12" /> 加入选区（{{ agentResult?.items.length ?? 0 }} 张）
+            </button>
+          </div>
         </div>
 
         <!-- 精选集列表 -->
@@ -348,6 +369,7 @@ async function removeAlbum(id: number) {
         <header>
           <b>{{ openAlbum.name }}</b> · {{ openAlbum.items.length }} 张
           <span class="spacer"></span>
+          <button @click="toSelection(openAlbum.items)">加入选区（{{ openAlbum.items.length }} 张）</button>
           <button @click="openAlbum = null">收起</button>
         </header>
         <div class="result-grid">

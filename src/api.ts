@@ -388,6 +388,8 @@ export const api = {
     invoke<string>("develop_page", { keepIds, restIds }),
   undoLast: () => invoke<string | null>("undo_last"),
   redoLast: () => invoke<string | null>("redo_last"),
+  /** 历史抽屉里点某一条：撤销到这条之前 / 重做到这一条 */
+  undoTo: (actionId: number) => invoke<string | null>("undo_to", { actionId }),
   history: (limit?: number) => invoke<HistoryEntry[]>("history", { limit }),
   batchTimePreview: (spec: BatchTimeSpec) => invoke<TimeDiffRow[]>("batch_time_preview", { spec }),
   batchTimeApply: (spec: BatchTimeSpec) => invoke<string>("batch_time_apply", { spec }),

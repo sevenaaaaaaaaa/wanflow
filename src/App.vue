@@ -302,6 +302,7 @@ async function undo(steps = undoSteps.value) {
   redoSteps.value = steps;
   announce(label ? `已撤销：${label}` : "没有可撤销的操作");
   await refresh();
+  await refreshHistory();
 }
 async function redo(steps = redoSteps.value) {
   let label: string | null = null;
@@ -311,6 +312,21 @@ async function redo(steps = redoSteps.value) {
   redoSteps.value = 1;
   announce(label ? `已重做：${label}` : "没有可重做的操作");
   await refresh();
+  await refreshHistory();
+}
+
+// 历史抽屉里点某一条：撤销到它之前，或重做到它。
+// 抽屉里那排 ○/● 以前是死的——撤销完不重新拉列表，标记永远停在打开抽屉那一刻。
+async function undoTo(id: number) {
+  try {
+    const label = await api.undoTo(id);
+    revision.value++;
+    announce(label ?? "没有可撤销的操作");
+    await refresh();
+    await refreshHistory();
+  } catch (e) {
+    showToast(`撤回失败：${errText(e)}`);
+  }
 }
 
 function announce(msg: string) {
@@ -333,6 +349,14 @@ function onDeveloped(p: { label: string; steps: number }) {
   refresh();
 }
 
+async function refreshHistory() {
+  if (!showHistory.value) return;
+  try {
+    history.value = await api.history(100);
+  } catch {
+    // 抽屉开着但读失败：保留旧列表，不打断眼前操作
+  }
+}
 async function openHistory() {
   history.value = await api.history(100);
   showHistory.value = true;
@@ -379,6 +403,22 @@ function addRange(ids: number[]) {
   const next = new Set(selection.value);
   ids.forEach((id) => next.add(id));
   selection.value = next;
+}
+// 网格里的 Shift+方向键/Shift+点击走这里：replace 是「用这一段替换选区」，
+// 所以往回缩能真的减少选中（以前只能加，永远缩不回去）。
+function onRange(ids: number[], mode: "replace" | "add") {
+  if (mode === "replace") {
+    selection.value = new Set(ids);
+    return;
+  }
+  addRange(ids);
+}
+// 智能面板的结果直接变成主网格的选区，接着就能用 Dock 的动作栏
+function onSmartSelect(ids: number[]) {
+  if (ids.length === 0) return;
+  addRange(ids);
+  showSmart.value = false;
+  announce(`已加入选区 ${ids.length} 张（当前共 ${selection.value.size} 张）`);
 }
 
 function closeTop() {
@@ -742,7 +782,7 @@ function topbarLeave() {
       :loading="loading"
       :selection="selection"
       @toggle="toggleId"
-      @range="addRange"
+      @range="onRange"
       @open="(i: number) => (lightboxIdx = i)"
       @decide="(ids, d) => decideIds(ids, d)"
       @star="star"
@@ -845,10 +885,17 @@ function topbarLeave() {
     />
 
     <!-- 历史抽屉 -->
-    <HistoryDrawer v-if="showHistory" :entries="history" @close="showHistory = false" @undo="undo" @redo="redo" />
+    <HistoryDrawer
+      v-if="showHistory"
+      :entries="history"
+      @close="showHistory = false"
+      @undo="undo"
+      @redo="redo"
+      @undo-to="undoTo"
+    />
 
     <!-- 智能精选 -->
-    <SmartPanel v-if="showSmart" @close="showSmart = false" @refresh="refresh" />
+    <SmartPanel v-if="showSmart" @close="showSmart = false" @refresh="refresh" @select="onSmartSelect" />
 
     <!-- 家人面板 -->
     <FamilyPanel

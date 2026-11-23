@@ -645,7 +645,8 @@ kbd {
 .dup-card .info b { display: block; color: var(--text-1); font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .history-item { display: flex; align-items: center; gap: var(--sp-10); padding: var(--sp-9) var(--sp-4); border-bottom: 0.5px solid var(--border-1); font-size: var(--fs-2); }
-.history-item.undone { opacity: .45; text-decoration: line-through; }
+.history-item.undone { opacity: .55; }
+.history-item.undone .label { text-decoration: line-through; }
 .history-item .t { margin-left: auto; color: var(--text-4); font: 500 var(--fs-1)/1 var(--font-mono); }
 
 /* 旧批量条保留（其它面板可能引用） */
