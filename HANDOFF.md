@@ -920,3 +920,31 @@ sqlite3 ~/Library/Caches/com.wanflow.app/wanflow.db \
 **别踩**
 - 换库发生在 `db::init` 之前，任何新的启动期初始化都别抢在它前面打开库。
 - pending 必须是无 WAL 的单文件；`restore()` 里的 `journal_mode=DELETE` 就是为这个加的，别删。
+
+## 2026-11-23 · 可用性清理第三波（智能面板入选区 / 历史逐条撤销 / 键盘焦点与选区打通）
+
+**为什么**：`docs/PLAN-usability-v0.2.4.md` 里三条「说得到、做不到」的承诺。
+智能面板的结果只能看（点开一张大图就没了），想批量处理还得回主界面重新找；
+历史抽屉写着「全部可撤销」，后端只有单步 `undo_last`，而且抽屉里的 ○/● 撤销完不刷新，永远是死的；
+网格的焦点游标和选区是两套状态，方向键能移动却选不中，Shift 也只能加区间、缩不回去。
+
+**机制**
+- 智能面板：`SmartPanel` 新增 `select` 事件，语义搜索 / 智能精选 / 对话选片 / 精选集详情四处的结果都能「加入选区（N 张）」，`App` 收到后并入 `selection` 并关面板（`onSmartSelect`）。
+- 历史：
+  - 后端把单步撤销拆成 `mark_undone_conn / mark_redone_conn`，新增 `undo_to(action_id)`：点有效的条目 = 撤销到这条之前，点已撤销的条目 = 重做到这条，回执带步数。
+  - **真 bug**：「智能初筛」除了写 verdicts 还写了 `suggestions.status='applied'`，那一步不在事件流里——以前撤销只翻转 `actions.undone`，建议不会回来。现在撤销时显式放回 `pending`（仅当这张照片身上没有别的有效决策），重做时再标回 `applied`。
+  - 抽屉每行加「撤到此处 / 重做到此」，撤销后 `refreshHistory()` 重拉列表；不给头部按钮加 `disabled`（列表是一页 100 条的窗口，页内全撤销不代表库里没有更早的动作，禁用会骗人）。
+- 网格：`range` 事件带 `replace | add` 模式——Shift+方向键、Shift+点击、Esc 都走 replace，区间能缩能清；容器补 `role="listbox"` + `aria-multiselectable` + `aria-activedescendant`（单元格不进 Tab 序，读屏跟住游标）；`keyTarget()` 让 P/X/U/星级在没有选区时作用于焦点那一张、有选区时作用于整个选区（与底部 Dock 同一个口径，不再「同一个键两种含义」）。
+
+**验证**
+- `cd src-tauri && cargo test`：**88 passed / 0 failed / 2 ignored**（新增 3 条：`undo_to_steps_back_through_a_range`、`undo_to_on_an_undone_entry_redoes_to_there`、`undoing_suggestion_apply_puts_suggestions_back`）。
+- `npm run build`：通过（CSS 79.38 kB / gzip 13.96 kB，JS 233.92 kB / gzip 84.27 kB）。
+- `npx tsc --noEmit`：只剩既有的 `src/main.ts(2,17) Cannot find module './App.vue'`（缺 SFC shim，本轮未引入）。
+- 设计自检：改动过的 `.vue` 里零 hex / 零 rgb（AGENTS.md 那条 grep 无输出）。
+
+**没做 / 已知**
+- 前端仍无测试框架，这三处只有 build + 代码走查；真机要走一遍：面板里点「加入选区」→ Dock 出现、数量对；历史抽屉点中间那条 → 回执报步数、○/● 立刻变；Esc 之后网格里 Shift+← 能缩选区；有选区时按 P 应作用于整个选区。
+- 导入 / 打包 / 导出 / 换库不在撤销范围（抽屉里已写明），本轮没有扩展撤销覆盖面。
+- 版本号未动（仍是 0.2.7），改动还没提交。
+
+**回滚**：`git checkout -- src-tauri/src/commands.rs src-tauri/src/lib.rs src/App.vue src/api.ts src/components/HistoryDrawer.vue src/components/PhotoGrid.vue src/components/SmartPanel.vue src/styles.css`（纯代码改动，无库结构变更）。
