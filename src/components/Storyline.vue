@@ -149,7 +149,8 @@ const developed = computed<Page[]>(() => {
 const pad2 = (n: number) => (n < 10 ? "0" + n : String(n));
 function parts(ts: number) {
   const d = new Date(ts * 1000);
-  return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), w: "周" + WEEK[d.getDay()] };
+  // 与 fmtTime 同一口径：库里的时间是钟面时间按 UTC 编码
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: "周" + WEEK[d.getUTCDay()] };
 }
 function dayKey(ts: number) {
   const p = parts(ts);
@@ -271,18 +272,18 @@ const groupNoun = computed(() => (isScene.value ? "这一场" : isEvent.value ? 
 
 function timeOf(ts: number) {
   const d = new Date(ts * 1000);
-  return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  return pad2(d.getUTCHours()) + ":" + pad2(d.getUTCMinutes());
 }
 function sameCalDay(a: number, b: number) {
   const x = new Date(a * 1000);
   const y = new Date(b * 1000);
-  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+  return x.getUTCFullYear() === y.getUTCFullYear() && x.getUTCMonth() === y.getUTCMonth() && x.getUTCDate() === y.getUTCDate();
 }
 function daySpan(a: number, b: number) {
   const x = new Date(a * 1000);
   const y = new Date(b * 1000);
-  const d1 = new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const d2 = new Date(y.getFullYear(), y.getMonth(), y.getDate()).getTime();
+  const d1 = Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate());
+  const d2 = Date.UTC(y.getUTCFullYear(), y.getUTCMonth(), y.getUTCDate());
   return Math.max(1, Math.round((d2 - d1) / 86400000) + 1);
 }
 // 事件/场景页的副标题：同一天给时间弧，跨天给「M/D HH:MM → M/D HH:MM · N 天」

@@ -77,13 +77,15 @@ function indexOf(c: Cmd) {
         placeholder="输入命令…（↑↓ 选择，↵ 执行，esc 关闭）"
         spellcheck="false"
       />
-      <div class="list">
+      <div class="list" role="listbox" aria-label="命令">
         <template v-for="g in grouped" :key="g.group">
           <div class="group">{{ g.group }}</div>
           <div
             v-for="c in g.items"
             :key="c.id"
             class="item"
+            role="option"
+            :aria-selected="indexOf(c) === idx"
             :class="{ on: indexOf(c) === idx }"
             @mouseenter="idx = indexOf(c)"
             @click="choose(c)"

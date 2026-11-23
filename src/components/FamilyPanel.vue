@@ -138,7 +138,7 @@ async function removeMember(personId: number) {
           <b>{{ m.name }}</b>
           <span class="hint">{{ m.photoCount }} 张照片</span>
           <span class="spacer"></span>
-          <button style="padding: var(--sp-3) var(--sp-8); color: var(--danger-ink)" @click="removeMember(m.id)">移除</button>
+          <button class="danger" style="padding: var(--sp-3) var(--sp-8)" @click="removeMember(m.id)">移除</button>
         </div>
       </div>
 

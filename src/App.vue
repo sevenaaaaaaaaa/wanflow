@@ -659,22 +659,22 @@ function topbarLeave() {
       >
         <Icon :name="dir === 'asc' ? 'arrowUp' : 'arrowDown'" /></button>
 
-      <button class="icon-btn" title="怎么用（?）" @click="startTour">
+      <button class="icon-btn" title="怎么用（?）" aria-label="使用引导" @click="startTour">
         <Icon name="help" />
       </button>
-      <button class="ghost icon-only" @click="runAnalyze" :disabled="analyze.running" :title="analyze.running ? '质量分析进行中…' : '质量分析（逐个分析全库）'">
+      <button class="ghost icon-only" aria-label="质量分析" @click="runAnalyze" :disabled="analyze.running" :title="analyze.running ? '质量分析进行中…' : '质量分析（逐个分析全库）'">
         <Icon name="flame" />
       </button>
-      <button class="ghost icon-only" @click="showSmart = true" title="智能精选：语义搜索 · 智能挑图">
+      <button class="ghost icon-only" aria-label="智能精选" @click="showSmart = true" title="智能精选：语义搜索 · 智能挑图">
         <Icon name="sparkle" />
       </button>
-      <button class="ghost icon-only" @click="showFamily = true" title="家人：面孔聚类与按人筛选">
+      <button class="ghost icon-only" aria-label="家人" @click="showFamily = true" title="家人：面孔聚类与按人筛选">
         <Icon name="users" />
       </button>
-      <button class="primary icon-only" @click="showImport = true" :disabled="scan.running" :title="scan.running ? '导入中…' : '导入照片/视频（⌘I）'">
+      <button class="primary icon-only" aria-label="导入照片或视频" @click="showImport = true" :disabled="scan.running" :title="scan.running ? '导入中…' : '导入照片/视频（⌘I）'">
         <Icon name="folder" />
       </button>
-      <button class="icon-btn" title="命令面板 ⌘K" @click="paletteOpen = true">
+      <button class="icon-btn" title="命令面板 ⌘K" aria-label="打开命令面板" @click="paletteOpen = true">
         <Icon name="command" />
       </button>
     </div>

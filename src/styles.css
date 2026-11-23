@@ -59,8 +59,21 @@ button.primary { background: var(--text-1); border-color: transparent; color: va
 button.primary:hover { background: var(--accent); color: var(--on-accent); }
 button.ghost { border-color: transparent; color: var(--text-2); }
 button.ghost:hover { background: var(--hover); color: var(--text-1); }
-button.danger { color: var(--danger); }
-button.danger:hover { background: var(--danger-soft); }
+/* 危险动作一眼可辨：不是只换文字色，而是给浅底 + 描边 + 红字 */
+button.danger {
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+button.danger:hover {
+  background: var(--danger);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+button.danger:active { transform: scale(.97); }
+/* 负向但可撤销的动作（淘汰 / 全不选）：只换文字色，不抢主按钮的注意力 */
+button.negative { color: var(--danger-ink); }
+button.negative:hover { background: var(--danger-soft); color: var(--danger-ink); }
 button:disabled { opacity: .45; cursor: default; }
 button:disabled:hover { background: transparent; }
 

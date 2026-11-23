@@ -203,6 +203,10 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
           transform: `translate(${c.x}px, ${c.y}px)`,
         }"
         :title="c.m.filename"
+        role="option"
+        :aria-selected="selection.has(c.m.id)"
+        :aria-label="`${c.m.filename}${c.m.decision ? '，已' + (c.m.decision === 'keep' ? '保留' : c.m.decision === 'reject' ? '淘汰' : '待定') : ''}${c.m.stars ? '，' + c.m.stars + ' 星' : ''}`"
+        tabindex="-1"
         @click="cellClick(c.idx, c.m, $event)"
       >
         <img v-if="c.m.thumb" :src="thumbUrl(c.m)" loading="lazy" draggable="false" />
@@ -224,11 +228,11 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
 
         <span v-if="c.m.quality !== null" class="score" :class="scoreClass(c.m.quality)">{{ Math.round(c.m.quality) }}</span>
 
-        <div class="quick" @click.stop>
-          <button class="cellbtn keep" title="保留 (P)" @click="emit('decide', [c.m.id], 'keep')">
+        <div class="quick" @click.stop aria-hidden="false">
+          <button class="cellbtn keep" title="保留 (P)" tabindex="-1" @click="emit('decide', [c.m.id], 'keep')">
             <IconCheck />
           </button>
-          <button class="cellbtn reject" title="淘汰 (X)" @click="emit('decide', [c.m.id], 'reject')">
+          <button class="cellbtn reject" title="淘汰 (X)" tabindex="-1" @click="emit('decide', [c.m.id], 'reject')">
             <IconX />
           </button>
           <button class="cellbtn star" title="加星" @click="emit('star', [c.m.id], Math.min(5, (c.m.stars || 0) + 1))">

@@ -5,7 +5,7 @@
 
 use crate::db::{EFF_DECISION, EFF_STARS, EFF_TIME};
 use crate::state::{AppState, ScanStatus};
-use chrono::{Datelike, Local, TimeZone, Timelike};
+use chrono::{Datelike, TimeZone, Timelike};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -193,9 +193,10 @@ fn album_name(conn: &Connection, album_id: Option<i64>) -> String {
 
 // ============ 纯函数：命名与目录 ============
 
-/// 时间戳按本机时区格式化（DB 里存的是 unix 秒）
-fn local_dt(secs: i64) -> chrono::DateTime<Local> {
-    Local.timestamp_opt(secs, 0).single().unwrap_or_else(Local::now)
+/// DB 里存的是「拍摄地当时的钟面时间」按 UTC 编码（EXIF 无时区），
+/// 所以格式化必须按 UTC 还原。按本地时区解释会让每张照片和每个导出文件名都晚 8 小时。
+fn wall_dt(secs: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc.timestamp_opt(secs, 0).single().unwrap_or_else(chrono::Utc::now)
 }
 
 /// 去掉路径分隔符与文件系统非法字符，避免模板把文件写到目标目录之外
@@ -230,7 +231,7 @@ fn ext_of(filename: &str) -> String {
 }
 
 pub fn render_name(template: &str, filename: &str, eff: i64, album: &str, seq: usize, stars: Option<i64>) -> String {
-    let dt = local_dt(eff);
+    let dt = wall_dt(eff);
     let mut out = expand_seq(template, seq);
     let pairs: [(&str, String); 8] = [
         ("{date}", format!("{:04}{:02}{:02}", dt.year(), dt.month(), dt.day())),
@@ -277,7 +278,7 @@ fn expand_seq(template: &str, seq: usize) -> String {
 
 /// 目录结构：flat / year（YYYY）/ month（YYYY/MM）/ album（精选集名/）
 pub fn layout_dir(dest_root: &Path, layout: &str, eff: i64, album: &str) -> PathBuf {
-    let dt = local_dt(eff);
+    let dt = wall_dt(eff);
     match layout {
         "year" => dest_root.join(format!("{:04}", dt.year())),
         "month" => dest_root.join(format!("{:04}", dt.year())).join(format!("{:02}", dt.month())),
@@ -452,7 +453,7 @@ fn find_exif_payload(data: &[u8]) -> Option<usize> {
 
 /// "YYYY:MM:DD HH:MM:SS"（19 字节，EXIF 规范格式）
 fn exif_time_text(secs: i64) -> String {
-    let dt = local_dt(secs);
+    let dt = wall_dt(secs);
     format!("{:04}:{:02}:{:02} {:02}:{:02}:{:02}",
         dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute(), dt.second())
 }
@@ -776,7 +777,7 @@ mod tests {
 
     #[test]
     fn template_renders_placeholders() {
-        let name = render_name("{date}_{seq}_{orig}", "IMG_0001.HEIC", 1_696_435_200, "周岁", 7, Some(3));
+        let name = render_name("{date}_{seq}_{orig}", "IMG_0001.HEIC", 1_696_464_000, "周岁", 7, Some(3));
         assert!(name.starts_with("20231005_0007_IMG_0001"));
         assert!(name.ends_with(".heic"));
     }
@@ -793,7 +794,7 @@ mod tests {
     #[test]
     fn layout_paths_group_by_month() {
         let root = Path::new("/tmp/out");
-        let p = layout_dir(root, "month", 1_696_435_200, "精选");
+        let p = layout_dir(root, "month", 1_696_464_000, "精选");
         let s = p.to_string_lossy();
         assert!(s.ends_with("/2023/10"), "got {s}");
     }
@@ -884,7 +885,7 @@ mod tests {
         assert_eq!(expand_seq("{seq:04}", 7), "0007");
         assert_eq!(expand_seq("{seq:2}", 7), "07");
         assert_eq!(expand_seq("{seq}", 7), "0007");
-        let name = render_name("{date}_{seq:03}_{orig}", "a.jpg", 1_696_435_200, "精选", 5, None);
+        let name = render_name("{date}_{seq:03}_{orig}", "a.jpg", 1_696_464_000, "精选", 5, None);
         assert!(name.starts_with("20231005_005_a.jpg"), "got {name}");
     }
 
@@ -915,7 +916,7 @@ mod tests {
         conn.execute(
             "INSERT INTO media(path,filename,ext,kind,size_bytes,mtime,content_hash,phash,
                 base_time,time_source,time_confidence,scanned_at)
-             VALUES(?1,'IMG_0001.JPG','JPG','image',?2,0,'hash1','',1_696_435_200,'exif',90,0)",
+             VALUES(?1,'IMG_0001.JPG','JPG','image',?2,0,'hash1','',1_696_464_000,'exif',90,0)",
             rusqlite::params![jpg_path.to_string_lossy().to_string(), size],
         )
         .unwrap();

@@ -66,7 +66,7 @@ async function keepOne(id: number) {
     </div>
     <div style="padding: var(--sp-10) var(--sp-14); border-top: 0.5px solid var(--border-1); display: flex; gap: var(--sp-8)">
       <button class="primary" :disabled="picked.size === 0" @click="decide('keep')">选中保留</button>
-      <button :disabled="picked.size === 0" style="color: var(--danger-ink)" @click="decide('reject')">选中淘汰</button>
+      <button :disabled="picked.size === 0" class="negative" @click="decide('reject')">选中淘汰</button>
       <span class="spacer"></span>
       <span class="hint">{{ picked.size }} 张选中</span>
     </div>

@@ -129,7 +129,7 @@
   --ease-out: cubic-bezier(.22,1,.36,1);
 
   /* 焦点环：键盘可见，鼠标不打扰 */
-  --focus-ring: 0 0 0 2px var(--bg-1), 0 0 0 4px rgb(34 184 211 / .55);
+  --focus-ring: 0 0 0 2px var(--bg-1), 0 0 0 4px var(--accent-ink);
 
   /* 相纸：暖米白，与暖纸底同源 */
   --paper: #faf4e8;

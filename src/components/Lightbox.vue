@@ -49,7 +49,7 @@ const src = computed(() => (props.item.kind === "video" ? assetUrl(props.item.pa
       <span style="width: 1px; height: 18px; background: var(--border-2)"></span>
       <button class="primary" @click="$emit('decide', 'keep')"><Icon name="check" :size="13" /> 保留</button>
       <button @click="$emit('decide', 'pending')">待定</button>
-      <button class="danger" @click="$emit('decide', 'reject')"><Icon name="x" :size="13" /> 淘汰</button>
+      <button class="negative" @click="$emit('decide', 'reject')"><Icon name="x" :size="13" /> 淘汰</button>
       <button class="ghost" @click="$emit('close')"><kbd>esc</kbd></button>
     </div>
   </div>

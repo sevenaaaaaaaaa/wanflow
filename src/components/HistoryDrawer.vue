@@ -5,7 +5,7 @@ defineProps<{ entries: HistoryEntry[] }>();
 defineEmits<{ close: []; undo: []; redo: [] }>();
 
 function fmt(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" });
 }
 </script>
 

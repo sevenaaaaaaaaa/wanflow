@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { api, fmtTime, thumbUrl, type AlbumItem, type AiStatus, type ScoredMedia } from "../api";
 import { errText } from "../errors";
@@ -10,6 +10,23 @@ const emit = defineEmits<{ close: []; refresh: [] }>();
 const status = ref<AiStatus | null>(null);
 const busy = ref(false);
 const progressMsg = ref("");
+let unclip: Array<() => void> = [];
+onMounted(async () => {
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    unclip = await Promise.all([
+      listen<{ done: number; total: number; current: string; phase: string }>("clip://progress", (e) => {
+        const p = e.payload;
+        progressMsg.value = p.total > 0 ? `${p.phase} · ${p.done}/${p.total}` : p.current || p.phase;
+      }),
+      listen("clip://done", () => onClipDone()),
+      listen<string>("clip://error", (e) => onClipError(e.payload)),
+    ]);
+  } catch {
+    // 浏览器预览无事件总线，静默降级
+  }
+});
+onBeforeUnmount(() => unclip.forEach((u) => u()));
 const error = ref("");
 
 const tab = ref<"search" | "select" | "albums" | "agent">("search");
@@ -51,8 +68,8 @@ async function downloadModels() {
   error.value = "";
   progressMsg.value = "准备下载…";
   try {
+    startClipWatch("模型下载完成");
     await api.clipDownload();
-    pollClip("模型下载完成");
   } catch (e) {
     fail(errText(e));
   }
@@ -62,29 +79,28 @@ async function buildIndex() {
   busy.value = true;
   error.value = "";
   try {
+    startClipWatch("语义索引完成");
     await api.embedAll();
-    pollClip("语义索引完成");
   } catch (e) {
     fail(errText(e));
   }
 }
 
-function pollClip(doneMsg: string) {
-  const timer = window.setInterval(async () => {
-    const s = await api.getScanStatus();
-    if (!s.running) {
-      window.clearInterval(timer);
-      busy.value = false;
-      progressMsg.value = "";
-      await refreshStatus();
-      // 事件里带错误时 phase 非"完成"
-      if (s.phase && s.phase !== "完成") error.value = s.phase;
-      else progressMsg.value = doneMsg;
-      window.setTimeout(() => (progressMsg.value = ""), 4000);
-    } else {
-      progressMsg.value = s.current || s.phase;
-    }
-  }, 500);
+// 只认语义索引自己的事件。
+// 以前这里读的是「全局扫描状态」——用户同时导入照片时，面板会显示导入进度，
+// 甚至在导入结束时把自己的轮询提前判成「完成」。
+let pendingDoneMsg = "";
+function startClipWatch(doneMsg: string) {
+  pendingDoneMsg = doneMsg;
+}
+async function onClipDone() {
+  busy.value = false;
+  progressMsg.value = pendingDoneMsg;
+  await refreshStatus();
+  window.setTimeout(() => (progressMsg.value = ""), 4000);
+}
+function onClipError(msg: string) {
+  fail(errText(msg));
 }
 
 function fail(e: string) {
@@ -296,7 +312,7 @@ async function removeAlbum(id: number) {
             <span class="hint">{{ fmtTime(a.createdAt) }}</span>
             <span class="spacer"></span>
             <button style="padding: var(--sp-4) var(--sp-10)" @click="openAlbumDetail(a)">查看</button>
-            <button style="padding: var(--sp-4) var(--sp-10); color: var(--danger-ink)" @click="removeAlbum(a.id)">删除</button>
+            <button class="danger" style="padding: var(--sp-4) var(--sp-10)" @click="removeAlbum(a.id)">删除精选集</button>
           </div>
         </div>
       </div>
@@ -321,9 +337,9 @@ async function removeAlbum(id: number) {
 
 <style scoped>
 .ai-ready {
-  background: rgba(99, 102, 241, 0.1);
-  border: 0.5px solid rgba(99, 102, 241, 0.35);
-  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent);
+  border-radius: var(--r-sm);
   padding: var(--sp-12) var(--sp-16);
   display: flex;
   align-items: center;
@@ -332,7 +348,7 @@ async function removeAlbum(id: number) {
   font-size: 13px;
 }
 .ai-ready p { flex: 1; line-height: 1.6; }
-.ai-progress { color: #a78bfa; font-size: var(--fs-2); margin-top: var(--sp-8); }
+.ai-progress { color: var(--accent-ink); font-size: var(--fs-2); margin-top: var(--sp-8); }
 .result-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
@@ -343,7 +359,7 @@ async function removeAlbum(id: number) {
 }
 .result-card {
   position: relative;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface-2);
   aspect-ratio: 1;
@@ -354,10 +370,10 @@ async function removeAlbum(id: number) {
   bottom: 5px;
   right: 5px;
   font-size: 11px;
-  background: rgba(15, 17, 23, 0.75);
-  color: #fff;
+  background: var(--glass-strong);
+  color: var(--on-dark);
   padding: var(--sp-1) var(--sp-7);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   font-variant-numeric: tabular-nums;
 }
 .rank {
@@ -367,7 +383,7 @@ async function removeAlbum(id: number) {
   font-size: 12px;
   font-weight: 500;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   width: 22px;
   height: 22px;
   border-radius: 50%;

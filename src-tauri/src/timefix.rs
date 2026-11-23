@@ -1,7 +1,7 @@
 //! 时间恢复级联：EXIF → 视频容器(mvhd) → 文件名模式 → 文件修改时间。
 //! QQ/微信下载的照片普遍丢失 EXIF，文件名里的时间戳往往是唯一线索。
 
-use chrono::{NaiveDate, Timelike};
+use chrono::{NaiveDate, TimeZone, Timelike};
 use regex::Regex;
 use std::fs::File;
 use std::io::Read;
@@ -32,9 +32,18 @@ pub fn recover(path: &Path, filename: &str, is_video: bool, mtime: i64) -> TimeF
         return t;
     }
     TimeFound {
-        secs: mtime,
+        secs: wall_clock_secs(mtime),
         source: "文件修改时间",
         confidence: 0,
+    }
+}
+
+/// 文件修改时间是一个「真实时刻」；而库里的统一口径是「钟面时间按 UTC 编码」。
+/// 这里把真实时刻换算成本地钟面时间再编码，保证两种来源在界面与导出里一致。
+fn wall_clock_secs(instant: i64) -> i64 {
+    match chrono::Local.timestamp_opt(instant, 0).single() {
+        Some(dt) => dt.naive_local().and_utc().timestamp(),
+        None => instant,
     }
 }
 
@@ -276,9 +285,14 @@ mod tests {
         let t = recover(&p, "mmexport1696491234567.jpg", false, 1000);
         assert_eq!(t.secs, 1696491234);
         assert_eq!(t.confidence, 1);
-        // 无任何线索 → mtime
+        // 无任何线索 → mtime，但要换算成「本地钟面时间按 UTC 编码」
         let t2 = recover(&p, "x.jpg", false, 123456);
-        assert_eq!(t2.secs, 123456);
+        let offset = chrono::Local
+            .timestamp_opt(123456, 0)
+            .unwrap()
+            .offset()
+            .local_minus_utc() as i64;
+        assert_eq!(t2.secs, 123456 + offset, "mtime 要按本地钟面时间编码");
         assert_eq!(t2.confidence, 0);
     }
 }

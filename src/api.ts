@@ -476,6 +476,8 @@ export function assetUrl(path: string): string {
   return convertFileSrc(path);
 }
 
+// 库里的 base_time 是「拍摄地当时的钟面时间」按 UTC 编码（EXIF 本身没有时区）。
+// 所以显示必须按 UTC 还原，不能用本地时区——否则 +08:00 下每张照片都会晚 8 小时。
 export function fmtTime(secs: number): string {
   return new Date(secs * 1000).toLocaleString("zh-CN", {
     year: "numeric",
@@ -483,6 +485,7 @@ export function fmtTime(secs: number): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "UTC",
   });
 }
 

@@ -188,7 +188,7 @@ defineExpose({ refreshSources, fail });
             <span class="hint">{{ s.lastScanned ? "上次同步 " + fmtTime(s.lastScanned) : "未同步" }}</span>
             <span class="spacer"></span>
             <button style="padding: var(--sp-4) var(--sp-10)" :disabled="busy" @click="rescan(s.id)">重新同步</button>
-            <button style="padding: var(--sp-4) var(--sp-10)" title="文件与决策保留，仅解除关联" @click="unlink(s.id)">解除</button>
+            <button class="danger" style="padding: var(--sp-4) var(--sp-10)" title="文件与决策保留，仅解除关联" @click="unlink(s.id)">解除</button>
           </div>
         </div>
       </div>

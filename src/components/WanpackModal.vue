@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { errText } from "../errors";
+import { askConfirm } from "../confirm";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -158,6 +159,15 @@ async function runRestore() {
   error.value = "";
   try {
     if (replaceLive.value) {
+      // 换库是不可撤销动作（虽然会留备份）：必须明确确认，勾选框不算确认。
+      const ok = await askConfirm({
+        title: "用这个整库包替换当前库？",
+        body: "当前库会先备份成 wanflow.db.bak-<时间>，然后换成包里的库。",
+        reassure: "原始照片不会被删除；备份文件会留在数据目录里，必要时可以换回来。",
+        confirmText: "准备替换",
+        danger: true,
+      });
+      if (!ok) return;
       staged.value = await api.wanpackRestoreLive(packPath.value, remapList.value, false);
     } else {
       restored.value = await api.wanpackRestore(packPath.value, destDb.value, remapList.value, false, false);
