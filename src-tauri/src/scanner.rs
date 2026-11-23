@@ -59,6 +59,7 @@ struct Counts {
     unchanged: usize,
     inserted_or_updated: usize,
     skipped: usize,
+    failed: usize,
 }
 
 pub fn scan_core(
@@ -198,7 +199,6 @@ fn ingest_rows(
                     Outcome::Unchanged => counts.unchanged += 1,
                     Outcome::Skipped(_) => counts.skipped += 1,
                     Outcome::Done(m) => {
-                        counts.inserted_or_updated += 1;
                         let n = stmt
                             .execute(rusqlite::params![
                                 m.path,
@@ -218,11 +218,12 @@ fn ingest_rows(
                                 m.preview,
                                 db::now_secs(),
                                 m.source_id,
-                            ])
-                            .unwrap_or(0);
-                        if n == 0 {
-                            counts.inserted_or_updated -= 1;
-                            counts.unchanged += 1;
+                            ]);
+                        // 以前这里 unwrap_or(0) 再把 0 当成「没变化」——
+                        // 结果是照片根本没入库，界面却报「全部未变」。现在单独计数。
+                        match n {
+                            Ok(v) if v > 0 => counts.inserted_or_updated += 1,
+                            _ => counts.failed += 1,
                         }
                     }
                 }
@@ -248,6 +249,14 @@ fn ingest_rows(
         Some(rebuild_dup_groups(conn))
     };
 
+    // 4.5 清理孤立缩略图（被引用的不动，24 小时内的不动）
+    if !cancelled {
+        let removed = crate::thumbs::gc_unreferenced(conn, thumb_dir, 86_400);
+        if removed > 0 {
+            eprintln!("[thumbs] 清理孤立缩略图 {removed} 个");
+        }
+    }
+
     // 5. 库级统计
     let (images, videos) = {
         let mut stmt = conn
@@ -262,6 +271,7 @@ fn ingest_rows(
         updated: 0,
         unchanged: counts.unchanged,
         skipped: counts.skipped,
+        failed: counts.failed,
         images: images as usize,
         videos: videos as usize,
         dup_groups,
@@ -271,7 +281,7 @@ fn ingest_rows(
 
 impl Counts {
     fn total_seen(&self) -> usize {
-        self.unchanged + self.inserted_or_updated + self.skipped
+        self.unchanged + self.inserted_or_updated + self.skipped + self.failed
     }
 }
 
@@ -611,4 +621,26 @@ mod tests {
             .unwrap();
         assert_eq!(n as usize, summary.inserted);
     }
+
+    /// 写入失败必须计入 failed，不许静默变成「未变化」。
+    #[test]
+    fn write_failure_is_counted_as_failed_not_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        std::fs::create_dir_all(&root).unwrap();
+        write_gradient(&root.join("a.jpg"), 1, 64);
+        write_gradient(&root.join("b.jpg"), 2, 64);
+        let mut conn = db::init(&dir.path().join("t.db")).unwrap();
+        // 让 media 的写入必然失败
+        conn.execute_batch(
+            "CREATE TRIGGER wf_block BEFORE INSERT ON media BEGIN SELECT RAISE(ABORT,'blocked'); END;",
+        )
+        .unwrap();
+
+        let s = scan_core(&root, &mut conn, &dir.path().join("th"), &|_, _, _| {}, &|| false, None);
+        assert_eq!(s.inserted, 0);
+        assert_eq!(s.failed, 2, "两张写入失败都要计数");
+        assert_eq!(s.unchanged, 0, "失败不是「未变化」");
+    }
+
 }

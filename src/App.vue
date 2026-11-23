@@ -53,6 +53,7 @@ interface ScanDone {
   updated: number;
   unchanged: number;
   skipped: number;
+  failed: number;
   images: number;
   videos: number;
   dup_groups: number | null;
@@ -386,6 +387,8 @@ function closeTop() {
   if (dupGroup.value !== null) return (dupGroup.value = null);
   if (arenaGroup.value !== null) return (arenaGroup.value = null);
   if (showSuggestions.value) return (showSuggestions.value = false);
+  if (showWanpack.value) return (showWanpack.value = null);
+  if (showFamily.value) return (showFamily.value = false);
   if (showSmart.value) return (showSmart.value = false);
   if (showExport.value) return (showExport.value = false);
   if (showTimeModal.value) return (showTimeModal.value = false);
@@ -554,6 +557,8 @@ onMounted(async () => {
         if (s.inserted) bits.push(`新增 ${s.inserted} 张`);
         if (s.updated) bits.push(`更新 ${s.updated} 张`);
         if (s.skipped) bits.push(`跳过 ${s.skipped} 个`);
+        // 写入失败必须说出来：以前这种照片会被当成「没变化」，用户以为都导进来了
+        if (s.failed) bits.push(`${s.failed} 张没能入库`);
         if (s.dup_groups) bits.push(`${s.dup_groups} 组重复`);
         if (!bits.length) {
           showToast(s.unchanged ? `没有新照片（${s.unchanged} 张之前就导入过）` : "没有发现可导入的照片");

@@ -1142,6 +1142,29 @@ mod tests {
             .unwrap();
         assert_eq!(n, 1, "备份里丢了 WAL 中的提交");
     }
+
+    #[test]
+    fn prune_keeps_newest_backups_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        for i in 1..=5 {
+            fs::write(cache.join(format!("wanflow.db.bak-{i:04}")), b"x").unwrap();
+        }
+        // 不相干文件不能被误删
+        fs::write(cache.join("wanflow.db"), b"live").unwrap();
+        fs::write(cache.join("notes.txt"), b"keep me").unwrap();
+
+        let removed = prune_backups(cache, 3);
+        assert_eq!(removed, 2);
+        for i in 1..=2 {
+            assert!(!cache.join(format!("wanflow.db.bak-{i:04}")).exists(), "旧备份 {i} 应被删");
+        }
+        for i in 3..=5 {
+            assert!(cache.join(format!("wanflow.db.bak-{i:04}")).exists(), "新备份 {i} 应保留");
+        }
+        assert!(cache.join("wanflow.db").exists());
+        assert!(cache.join("notes.txt").exists());
+    }
 }
 
 // ── 替换在用库（启动时生效）─────────────────────────────────
@@ -1150,6 +1173,7 @@ mod tests {
 
 pub const PENDING_NAME: &str = "wanflow.db.pending";
 pub const SWAPPED_MARKER: &str = "wanflow.db.swapped";
+pub const BACKUP_PREFIX: &str = "wanflow.db.bak-";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SwapReport {
@@ -1258,5 +1282,40 @@ pub fn restore_to_pending_with_progress(
     }
     restore(pack_path, &pending, remap, dry_run, true)
 
+
+}
+
+/// 旧库备份会随着每次换库累积（每份可能几十上百 MB）。只保留最近 `keep` 份。
+/// 只删自己命名出来的 `wanflow.db.bak-<ts>` 及其 -wal/-shm，别的一律不碰。
+pub fn prune_backups(cache: &Path, keep: usize) -> usize {
+    let Ok(rd) = fs::read_dir(cache) else {
+        return 0;
+    };
+    let mut backups: Vec<PathBuf> = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(BACKUP_PREFIX) && !name.ends_with("-wal") && !name.ends_with("-shm") {
+            backups.push(entry.path());
+        }
+    }
+    // 文件名里的时间戳是定长数字，字典序即时间序
+    backups.sort();
+    if backups.len() <= keep {
+        return 0;
+    }
+    let mut removed = 0;
+    for old in &backups[..backups.len() - keep] {
+        for suffix in ["", "-wal", "-shm"] {
+            let p = if suffix.is_empty() {
+                old.clone()
+            } else {
+                PathBuf::from(format!("{}{suffix}", old.display()))
+            };
+            if p.exists() && fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
 
 }

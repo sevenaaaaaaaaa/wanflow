@@ -10,6 +10,8 @@ const emit = defineEmits<{ close: []; refresh: [] }>();
 const status = ref<AiStatus | null>(null);
 const busy = ref(false);
 const progressMsg = ref("");
+// 搜索结果以前只能看缩略图，点不开也认不出是哪张
+const preview = ref<ScoredMedia | null>(null);
 let unclip: Array<() => void> = [];
 onMounted(async () => {
   try {
@@ -26,7 +28,17 @@ onMounted(async () => {
     // 浏览器预览无事件总线，静默降级
   }
 });
-onBeforeUnmount(() => unclip.forEach((u) => u()));
+function onEsc(e: KeyboardEvent) {
+  if (preview.value && e.key === "Escape") {
+    e.stopPropagation();
+    preview.value = null;
+  }
+}
+window.addEventListener("keydown", onEsc, true);
+onBeforeUnmount(() => {
+  unclip.forEach((u) => u());
+  window.removeEventListener("keydown", onEsc, true);
+});
 const error = ref("");
 
 const tab = ref<"search" | "select" | "albums" | "agent">("search");
@@ -241,10 +253,17 @@ async function removeAlbum(id: number) {
           </div>
           <p v-if="searchDone && searchResults.length === 0" class="hint">没找到相关的照片</p>
           <div class="result-grid">
-            <div v-for="m in searchResults" :key="m.id" class="result-card" :title="`${m.filename} · 相似度 ${(m.score * 100).toFixed(0)}%`">
+            <button
+              v-for="m in searchResults"
+              :key="m.id"
+              class="result-card"
+              :title="`${m.filename} · 相似度 ${(m.score * 100).toFixed(0)}%`"
+              :aria-label="`查看 ${m.filename}，相似度 ${(m.score * 100).toFixed(0)}%`"
+              @click="preview = m"
+            >
               <img v-if="m.thumb" :src="thumbUrl({ thumb: m.thumb } as any)" loading="lazy" />
               <span class="result-score">{{ (m.score * 100).toFixed(0) }}</span>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -265,11 +284,18 @@ async function removeAlbum(id: number) {
           </div>
           <p v-if="selectParsed" class="hint" style="margin: var(--sp-4) 0 var(--sp-8)">{{ selectParsed }} · 按语义相关度 + 画面质量排序</p>
           <div class="result-grid">
-            <div v-for="(m, i) in selectResults" :key="m.id" class="result-card">
+            <button
+              v-for="(m, i) in selectResults"
+              :key="m.id"
+              class="result-card"
+              :title="m.filename"
+              :aria-label="`第 ${i + 1} 张：${m.filename}`"
+              @click="preview = m"
+            >
               <img v-if="m.thumb" :src="thumbUrl({ thumb: m.thumb } as any)" loading="lazy" />
               <span class="rank">{{ i + 1 }}</span>
               <span class="result-score">{{ (m.score * 100).toFixed(0) }}</span>
-            </div>
+            </button>
           </div>
           <div v-if="selectResults.length > 0" class="form-row" style="margin-top: var(--sp-14)">
             <input v-model="selectAlbumName" placeholder="精选集名字" style="flex: 1" />
@@ -332,10 +358,58 @@ async function removeAlbum(id: number) {
         </div>
       </div>
     </div>
+
+    <!-- 单张预览：点搜索结果看大图 -->
+    <div v-if="preview" class="wp-preview" @click.self="preview = null">
+      <div class="wp-preview-card" role="dialog" aria-modal="true" :aria-label="preview.filename">
+        <img v-if="preview.preview || preview.thumb" :src="thumbUrl({ preview: preview.preview, thumb: preview.thumb } as any)" />
+        <div class="wp-preview-meta">
+          <b>{{ preview.filename }}</b>
+          <span class="hint">{{ fmtTime(preview.effTime) }}</span>
+          <span class="spacer"></span>
+          <span class="hint">相似度 {{ (preview.score * 100).toFixed(0) }}%</span>
+          <button class="ghost" @click="preview = null">关闭 ⌘.</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.wp-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: var(--glass-strong);
+  display: grid;
+  place-items: center;
+  padding: var(--sp-24);
+}
+.wp-preview-card {
+  max-width: min(880px, 92vw);
+  max-height: 86vh;
+  background: var(--surface-1);
+  border: 0.5px solid var(--border-1);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wp-preview-card img {
+  max-height: 72vh;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+.wp-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  padding: var(--sp-10) var(--sp-14);
+  border-top: 0.5px solid var(--border-1);
+  font-size: var(--fs-2);
+}
+.wp-preview-meta .spacer { flex: 1; }
 .ai-ready {
   background: var(--accent-soft);
   border: 0.5px solid var(--accent);

@@ -73,6 +73,8 @@ pub struct ExportSummary {
     pub bytes: i64,
     pub dest_dir: String,
     pub duration_ms: u64,
+    /// 清单写入失败时的原因（文件已复制，但幂等性丢了）
+    pub manifest_error: Option<String>,
 }
 
 /// 导出清单（写在目标目录根，用于重复运行时不重复导出）
@@ -105,11 +107,23 @@ fn load_manifest(dest_root: &Path) -> Manifest {
         .unwrap_or_default()
 }
 
-fn save_manifest(dest_root: &Path, entries: Vec<ManifestEntry>) {
+/// 写清单失败必须报出来：否则下次导出会因为「查不到已导出记录」而重复复制一批文件。
+fn save_manifest(dest_root: &Path, entries: Vec<ManifestEntry>) -> Result<(), String> {
     let manifest = Manifest { version: 1, entries };
-    if let Ok(text) = serde_json::to_string_pretty(&manifest) {
-        let _ = std::fs::write(manifest_path(dest_root), text);
+    let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    std::fs::write(manifest_path(dest_root), text).map_err(|e| e.to_string())
+}
+
+/// 清单存在但解析不了：不能静默当成空清单（那会导致重复导出），要提示一次。
+fn manifest_unreadable(dest_root: &Path) -> bool {
+    let path = manifest_path(dest_root);
+    if !path.exists() {
+        return false;
     }
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Manifest>(&s).ok())
+        .is_none()
 }
 
 struct Target {
@@ -711,12 +725,23 @@ where
     }
     if !fresh.is_empty() {
         let root = PathBuf::from(&opts.dest_dir);
+        if manifest_unreadable(&root) {
+            on_error(
+                "目标目录里的导出清单读不出来（可能被改坏）：这次仍会导出，但下次可能重复复制同一批照片。"
+                    .to_string(),
+            );
+        }
         let mut manifest = load_manifest(&root);
         for entry in fresh {
             manifest.entries.retain(|e| e.src != entry.src);
             manifest.entries.push(entry);
         }
-        save_manifest(&root, manifest.entries);
+        if let Err(e) = save_manifest(&root, manifest.entries) {
+            summary.manifest_error = Some(e.clone());
+            on_error(format!(
+                "导出清单写入失败：{e}。照片已经复制成功，但下次导出可能重复复制同一批。"
+            ));
+        }
     }
     summary
 }
@@ -1016,6 +1041,27 @@ mod tests {
         // 副本时间戳按传入的拍摄时间落盘
         let mt = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&dest).unwrap());
         assert_eq!(mt.unix_seconds(), 1_600_000_000);
+    }
+
+
+    #[test]
+    fn manifest_write_failure_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let r = save_manifest(root, vec![]);
+        // 还原权限，保证 tempdir 能清理
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(r.is_err(), "不可写目录必须返回错误，而不是静默");
+    }
+
+    #[test]
+    fn corrupt_manifest_is_detected() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(manifest_path(dir.path()), b"{ this is not json").unwrap();
+        assert!(manifest_unreadable(dir.path()), "损坏的清单要被识别出来");
+        assert!(!manifest_unreadable(&dir.path().join("missing")), "没有清单不算损坏");
     }
 
 }

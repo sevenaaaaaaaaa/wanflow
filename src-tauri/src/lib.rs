@@ -30,6 +30,11 @@ pub fn run() {
             let thumbs = cache.join("thumbs");
             std::fs::create_dir_all(&thumbs)?;
             // 上次退出前若准备好了替换库，先完成交换，再打开库
+            // 换库备份会一直累积；只留最近 3 份，删之前已经确认过命名模式
+            let pruned = wanpack::prune_backups(&cache, 3);
+            if pruned > 0 {
+                println!("[wanpack] 清理旧库备份 {pruned} 个");
+            }
             match wanpack::apply_pending_swap(&cache) {
                 Ok(Some(r)) => println!("[wanpack] 已切换到恢复的库：{} 张（备份 {}）", r.media, r.backup),
                 Ok(None) => {}

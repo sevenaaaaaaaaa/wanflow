@@ -20,6 +20,8 @@ pub struct ScanSummary {
     pub updated: usize,
     pub unchanged: usize,
     pub skipped: usize,
+    /// 单条写入失败（不是「没变化」——以前这种情况被算成未变化，等于骗用户）
+    pub failed: usize,
     pub images: usize,
     pub videos: usize,
     pub dup_groups: Option<usize>,
