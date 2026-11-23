@@ -11,13 +11,16 @@ pub struct AnalyzeSummary {
     pub scored: usize,
     pub bursts: usize,
     pub suggestions: usize,
+    /// 用户中途点了停止：已完成的部分保留
+    pub stopped: bool,
 }
 
 /// 评分：只处理新增/重扫过的图片（scored_at < scanned_at）
 fn score_pass(
     conn: &mut Connection,
     progress: &dyn Fn(usize, usize, &str),
-) -> Result<usize, String> {
+    should_stop: &dyn Fn() -> bool,
+) -> Result<(usize, bool), String> {
     let rows: Vec<(i64, String)> = {
         let mut stmt = conn
             .prepare(
@@ -70,8 +73,11 @@ fn score_pass(
         }
         done += chunk.len();
         progress(done, total, &chunk.last().map(|(_, p)| short_name(p)).unwrap_or_default());
+        if should_stop() {
+            return Ok((done, true));
+        }
     }
-    Ok(total)
+    Ok((total, false))
 }
 
 fn short_name(p: &str) -> String {
@@ -84,7 +90,11 @@ const BURST_PHASH_MAX: u32 = 12;
 /// 连拍分组：时间上紧邻（级联窗口）且画面相似（pHash）的连续 shot 链。
 /// 只信任 time_confidence>=1 的照片（EXIF/容器/文件名）；mtime 来源在批量导入时
 /// 全是导入时刻，链起来会是假连拍。
-fn burst_pass(conn: &mut Connection, progress: &dyn Fn(usize, usize, &str)) -> Result<usize, String> {
+fn burst_pass(
+    conn: &mut Connection,
+    progress: &dyn Fn(usize, usize, &str),
+    should_stop: &dyn Fn() -> bool,
+) -> Result<(usize, bool), String> {
     // 一次性取齐分数，避免分组循环里逐条查库
     let mut quality_map: HashMap<i64, f64> = HashMap::new();
     let mut sharp_map: HashMap<i64, f64> = HashMap::new();
@@ -172,12 +182,18 @@ fn burst_pass(conn: &mut Connection, progress: &dyn Fn(usize, usize, &str)) -> R
         }
         done += 1;
         progress(done, burst_count, &format!("连拍组 {group_id}（{} 张）", chain.len()));
+        if should_stop() {
+            return Ok((done, true));
+        }
     }
-    Ok(burst_count)
+    Ok((burst_count, false))
 }
 
 /// 重新生成 pending 建议（忽略过的 media×rule 组合不再打扰）。
-fn suggestion_pass(conn: &mut Connection, progress: &dyn Fn(usize, usize, &str)) -> Result<usize, String> {
+fn suggestion_pass(
+    conn: &mut Connection,
+    progress: &dyn Fn(usize, usize, &str),
+) -> Result<usize, String> {
     conn.execute("DELETE FROM suggestions WHERE status = 'pending'", [])
         .map_err(|e| e.to_string())?;
     let now = db::now_secs();
@@ -296,14 +312,22 @@ fn suggestion_pass(conn: &mut Connection, progress: &dyn Fn(usize, usize, &str))
 pub fn run(
     conn: &mut Connection,
     progress: &dyn Fn(usize, usize, &str),
+    should_stop: &dyn Fn() -> bool,
 ) -> Result<AnalyzeSummary, String> {
     progress(0, 0, "开始质量评分");
-    let scored = score_pass(conn, progress)?;
+    let (scored, stopped) = score_pass(conn, progress, should_stop)?;
+    if stopped {
+        // 用户点了停止：已评分的照片保留，后续阶段不再跑
+        return Ok(AnalyzeSummary { scored, bursts: 0, suggestions: 0, stopped: true });
+    }
     progress(0, 0, "检测连拍");
-    let bursts = burst_pass(conn, progress)?;
+    let (bursts, stopped) = burst_pass(conn, progress, should_stop)?;
+    if stopped {
+        return Ok(AnalyzeSummary { scored, bursts, suggestions: 0, stopped: true });
+    }
     progress(0, 0, "生成智能初筛建议");
     let suggestions = suggestion_pass(conn, progress)?;
-    Ok(AnalyzeSummary { scored, bursts, suggestions })
+    Ok(AnalyzeSummary { scored, bursts, suggestions, stopped: false })
 }
 
 #[cfg(test)]
@@ -368,8 +392,8 @@ mod tests {
         noise_img("dark.jpg", 0, 16, 0.0); // 暗而锐（亮度均值 ~7.5）
 
         let mut conn = crate::db::init(&dir.path().join("t.db")).unwrap();
-        crate::scanner::scan_core(&media, &mut conn, &thumbs, &|_, _, _| {}, None);
-        let summary = run(&mut conn, &|_, _, _| {}).unwrap();
+        crate::scanner::scan_core(&media, &mut conn, &thumbs, &|_, _, _| {}, &|| false, None);
+        let summary = run(&mut conn, &|_, _, _| {}, &|| false).unwrap();
         assert_eq!(summary.scored, 3);
 
         let by_rule: HashMap<String, i64> = {
@@ -385,7 +409,7 @@ mod tests {
         assert_eq!(by_rule.get("exposure"), Some(&1), "{by_rule:?}");
 
         // 二次运行幂等：不重算、建议量稳定
-        let summary2 = run(&mut conn, &|_, _, _| {}).unwrap();
+        let summary2 = run(&mut conn, &|_, _, _| {}, &|| false).unwrap();
         assert_eq!(summary2.scored, 0);
     }
 
@@ -405,7 +429,7 @@ mod tests {
             conn.execute("UPDATE media SET quality = ?1 WHERE id = ?2", params![q, id]).unwrap();
         }
 
-        let bursts = burst_pass(&mut conn, &|_, _, _| {}).unwrap();
+        let (bursts, _) = burst_pass(&mut conn, &|_, _, _| {}, &|| false).unwrap();
         assert_eq!(bursts, 1);
         let (grouped, best): (i64, Option<i64>) = conn
             .query_row(

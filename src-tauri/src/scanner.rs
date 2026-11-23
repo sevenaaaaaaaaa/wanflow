@@ -66,6 +66,7 @@ pub fn scan_core(
     conn: &mut Connection,
     thumb_dir: &Path,
     progress: &dyn Fn(usize, usize, &str),
+    should_stop: &dyn Fn() -> bool,
     source_id: Option<i64>,
 ) -> crate::state::ScanSummary {
     let _ = std::fs::create_dir_all(thumb_dir);
@@ -73,7 +74,7 @@ pub fn scan_core(
     // 1. 遍历收集
     progress(0, 0, "正在遍历文件夹");
     let files: Vec<FileRow> = collect_files(root);
-    ingest_rows(conn, files, thumb_dir, progress, source_id)
+    ingest_rows(conn, files, thumb_dir, progress, should_stop, source_id)
 }
 
 /// 导入明确的文件列表（照片图库引用式导入等），不走文件夹遍历。
@@ -82,10 +83,11 @@ pub fn ingest_paths(
     files: Vec<FileRow>,
     thumb_dir: &Path,
     progress: &dyn Fn(usize, usize, &str),
+    should_stop: &dyn Fn() -> bool,
     source_id: Option<i64>,
 ) -> crate::state::ScanSummary {
     let _ = std::fs::create_dir_all(thumb_dir);
-    ingest_rows(conn, files, thumb_dir, progress, source_id)
+    ingest_rows(conn, files, thumb_dir, progress, should_stop, source_id)
 }
 
 /// 从 FileRow 构造（供图库导入等外部来源使用）
@@ -118,6 +120,7 @@ fn ingest_rows(
     files: Vec<FileRow>,
     thumb_dir: &Path,
     progress: &dyn Fn(usize, usize, &str),
+    should_stop: &dyn Fn() -> bool,
     source_id: Option<i64>,
 ) -> crate::state::ScanSummary {
     let total = files.len();
@@ -163,7 +166,9 @@ fn ingest_rows(
     }
 
     // 3. 分块并行处理 + 顺序入库
+    //    每块 64 张、每块一个事务：用户点「停止」时块边界退出，已入库的部分是完整一致的。
     let mut counts = Counts::default();
+    let mut cancelled = false;
     for chunk in files.chunks(64) {
         let results: Vec<Outcome> = chunk
             .par_iter()
@@ -228,11 +233,20 @@ fn ingest_rows(
         if let Some(last) = chunk.last() {
             progress(counts.total_seen(), total, &last.filename);
         }
+        // 块边界检查取消：已提交的块是完整一致的，停下来不会留下半个事务
+        if should_stop() {
+            cancelled = true;
+            break;
+        }
     }
 
-    // 4. 重复分组
-    progress(0, 0, "正在分组相似照片");
-    let dup_groups = rebuild_dup_groups(conn);
+    // 4. 重复分组（取消时跳过：分组要全表重算，用户要的是尽快停下来）
+    let dup_groups = if cancelled {
+        None
+    } else {
+        progress(0, 0, "正在分组相似照片");
+        Some(rebuild_dup_groups(conn))
+    };
 
     // 5. 库级统计
     let (images, videos) = {
@@ -250,7 +264,8 @@ fn ingest_rows(
         skipped: counts.skipped,
         images: images as usize,
         videos: videos as usize,
-        dup_groups: Some(dup_groups),
+        dup_groups,
+        cancelled,
     }
 }
 
@@ -505,7 +520,7 @@ mod tests {
 
         let db_path = dir.path().join("t.db");
         let mut conn = db::init(&db_path).unwrap();
-        let summary = scan_core(&root, &mut conn, &tdir, &|_, _, _| {}, None);
+        let summary = scan_core(&root, &mut conn, &tdir, &|_, _, _| {}, &|| false, None);
 
         assert_eq!(summary.inserted, 4);
         assert_eq!(summary.skipped, 0);
@@ -551,10 +566,49 @@ mod tests {
         write_gradient(&root.join("a.jpg"), 1, 120);
         let mut conn = db::init(&dir.path().join("t.db")).unwrap();
         let th = dir.path().join("th");
-        let s1 = scan_core(&root, &mut conn, &th, &|_, _, _| {}, None);
+        let s1 = scan_core(&root, &mut conn, &th, &|_, _, _| {}, &|| false, None);
         assert_eq!(s1.inserted, 1);
-        let s2 = scan_core(&root, &mut conn, &th, &|_, _, _| {}, None);
+        let s2 = scan_core(&root, &mut conn, &th, &|_, _, _| {}, &|| false, None);
         assert_eq!(s2.inserted, 0);
         assert_eq!(s2.unchanged, 1);
+    }
+
+    /// 用户点「停止」时：只在块边界停，已提交的块必须完整保留，
+    /// 且不能再去做全表分组（那正是用户想逃离的耗时步骤）。
+    #[test]
+    fn cancel_stops_between_chunks_and_keeps_committed_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        std::fs::create_dir_all(&root).unwrap();
+        // 超过一个块（64 张），才能证明「停在第 1 块之后」
+        for i in 0..130u32 {
+            write_gradient(&root.join(format!("p{i:03}.jpg")), (i % 40) as u8, 48);
+        }
+        let mut conn = db::init(&dir.path().join("t.db")).unwrap();
+        let th = dir.path().join("th");
+
+        let asked = std::cell::Cell::new(0);
+        let summary = scan_core(
+            &root,
+            &mut conn,
+            &th,
+            &|_, _, _| {},
+            &|| {
+                asked.set(asked.get() + 1);
+                // 第一次询问就喊停 = 第 1 块提交之后
+                asked.get() >= 1
+            },
+            None,
+        );
+
+        assert!(summary.cancelled, "应标记为已取消");
+        assert_eq!(summary.inserted, 64, "第一块（64 张）必须完整入库");
+        assert_eq!(summary.dup_groups, None, "取消时跳过分组");
+
+        // 库内数量与摘要一致：没有半条事务残留
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM media", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n as usize, summary.inserted);
     }
 }

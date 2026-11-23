@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { errText } from "../errors";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   api,
@@ -18,6 +19,17 @@ const emit = defineEmits<{ close: []; done: [msg: string] }>();
 
 const busy = ref(false);
 const error = ref("");
+// 打包/恢复现在跑在后台线程，界面靠事件报「现在做到哪一步」
+const stage = ref("");
+let unlistenStage: (() => void) | null = null;
+onMounted(() => {
+  listen<string>("wanpack://progress", (e) => (stage.value = e.payload))
+    .then((u) => (unlistenStage = u))
+    .catch(() => {});
+});
+onBeforeUnmount(() => {
+  unlistenStage?.();
+});
 
 // 打包
 const dest = ref("");
@@ -86,6 +98,7 @@ async function runPack() {
   if (!plan.value || plan.value.blocked.length > 0) return;
   busy.value = true;
   error.value = "";
+  stage.value = "准备中";
   try {
     const out = await api.wanpackPack(dest.value, false, false);
     packed.value = { dest: out.dest, bytes: out.packBytes, sha: out.sha256 };
@@ -94,6 +107,7 @@ async function runPack() {
     error.value = errText(e);
   } finally {
     busy.value = false;
+    stage.value = "";
   }
 }
 
@@ -189,7 +203,7 @@ async function restartNow() {
           <div class="form-row">
             <button :disabled="!dest || busy" @click="preview">预览</button>
             <button class="primary" :disabled="!plan || plan.blocked.length > 0 || busy" @click="runPack">
-              {{ busy ? "打包中…" : "开始打包" }}
+              {{ busy ? (stage || "打包中…") : "开始打包" }}
             </button>
             <span v-if="plan" class="hint">{{ statsLine(plan.stats) }} · 库文件 {{ fmtBytes(plan.dbBytes) }}</span>
           </div>
@@ -242,7 +256,7 @@ async function restartNow() {
 
           <div class="form-row">
             <button class="primary" :disabled="!manifest || (!replaceLive && !destDb) || busy" @click="runRestore">
-              {{ busy ? "恢复中…" : replaceLive ? "准备好替换" : "开始恢复" }}
+              {{ busy ? (stage || "恢复中…") : replaceLive ? "准备好替换" : "开始恢复" }}
             </button>
             <span v-if="manifest && !replaceLive" class="hint">恢复完当前库仍然不变</span>
           </div>

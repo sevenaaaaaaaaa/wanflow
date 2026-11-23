@@ -55,6 +55,8 @@ export interface ScanSummary {
   images: number;
   videos: number;
   dupGroups: number | null;
+  /** 用户中途点了停止：已处理的部分保留 */
+  cancelled?: boolean;
 }
 
 export interface Stats {
@@ -367,6 +369,8 @@ export const api = {
   unlinkSource: (id: number) => invoke<void>("unlink_source", { id }),
   listSources: () => invoke<SourceItem[]>("list_sources"),
   getScanStatus: () => invoke<ScanStatus>("get_scan_status"),
+  /** 请求停止导入/分析；真正的停止发生在下一块边界 */
+  cancelTask: (kind: "scan" | "analyze") => invoke<boolean>("cancel_task", { kind }),
   listMedia: (query: {
     decision?: string;
     sort?: string;

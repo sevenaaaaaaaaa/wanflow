@@ -721,6 +721,15 @@ where
 }
 
 fn copy_one(src: &Path, dest: &Path, eff: i64, opts: &ExportOptions) -> Result<i64, String> {
+    // 视频一律流式复制。以前不区分类型，先把整个文件读进内存：
+    // 一段 4K 视频几百 MB～几 GB，导出时会把内存打满、App 直接崩掉。
+    if !is_jpeg(src) {
+        std::fs::copy(src, dest).map_err(|e| e.to_string())?;
+        let mtime = filetime::FileTime::from_unix_time(eff, 0);
+        let _ = filetime::set_file_mtime(dest, mtime);
+        return Ok(std::fs::metadata(dest).map(|m| m.len() as i64).unwrap_or(0));
+    }
+    // JPEG 才需要读进内存改写 EXIF（通常几 MB）
     let mut data = std::fs::read(src).map_err(|e| e.to_string())?;
     let mut handled = false;
     if is_jpeg(src) {
@@ -978,4 +987,34 @@ mod tests {
         assert!(err.contains("来源目录"), "got {err}");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// 视频必须走流式复制：既不剥 EXIF（看不懂），也不能因为体积大把内存打爆。
+    #[test]
+    fn video_is_copied_byte_identical_without_buffering() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("clip.mov");
+        let dest = dir.path().join("out.mov");
+        // 3 MB 的伪视频：内容任意，只要字节一致
+        let payload: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &payload).unwrap();
+
+        let opts = ExportOptions {
+            dest_dir: dir.path().to_string_lossy().to_string(),
+            scope: "keeps".into(),
+            album_id: None,
+            ids: None,
+            layout: "flat".into(),
+            name_template: "{orig}".into(),
+            strip_metadata: true,
+            rewrite_time: true,
+            include_videos: true,
+        };
+        let n = copy_one(&src, &dest, 1_600_000_000, &opts).unwrap();
+        assert_eq!(n as usize, payload.len());
+        assert_eq!(std::fs::read(&dest).unwrap(), payload, "视频内容必须逐字节一致");
+        // 副本时间戳按传入的拍摄时间落盘
+        let mt = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&dest).unwrap());
+        assert_eq!(mt.unix_seconds(), 1_600_000_000);
+    }
+
 }

@@ -282,6 +282,19 @@ pub fn pack(
     dry_run: bool,
     opts: &PackOptions,
 ) -> Result<PackOutcome> {
+    pack_with_progress(db_path, dest, app_version, dry_run, opts, &|_| {})
+}
+
+/// 带阶段回调的打包：给界面报「现在做到哪一步」，避免大库打包时窗口看起来像是卡死。
+pub fn pack_with_progress(
+    db_path: &Path,
+    dest: &Path,
+    app_version: &str,
+    dry_run: bool,
+    opts: &PackOptions,
+    progress: &dyn Fn(&str),
+) -> Result<PackOutcome> {
+    progress("正在检查目标位置");
     let plan = plan(db_path, dest)?;
     // 「目标已存在」在 overwrite 下不算阻塞
     let hard: Vec<&String> = plan
@@ -304,13 +317,14 @@ pub fn pack(
             sha256: String::new(),
         });
     }
-    if dest.exists() {
-        if !opts.overwrite {
-            return Err(PackError::Exists(dest.to_path_buf()));
-        }
-        fs::remove_file(dest)?;
+    if dest.exists() && !opts.overwrite {
+        return Err(PackError::Exists(dest.to_path_buf()));
     }
+    // 不预先删除旧包：若写到一半失败（磁盘满、被中断），旧包必须还在。
+    // 新包先写 .partial，成功后用 rename 原子替换（同一卷上是原子操作）。
 
+
+    progress("正在创建数据库快照");
     let temp_db = dest.with_extension("wanpack.snapshot");
     let _ = fs::remove_file(&temp_db);
     // VACUUM INTO 产出一致性快照（含 WAL 里已提交的内容）
@@ -341,6 +355,7 @@ pub fn pack(
     };
     let manifest_json = serde_json::to_vec_pretty(&manifest)?;
 
+    progress("正在写入整库包");
     let partial = dest.with_extension("wanpack.partial");
     let entries = vec![
         (MANIFEST_NAME.to_string(), manifest_json),
@@ -349,6 +364,7 @@ pub fn pack(
     zip_write(&partial, &entries)?;
     fs::rename(&partial, dest)?;
     let _ = fs::remove_file(&temp_db);
+    progress("完成");
 
     Ok(PackOutcome {
         dest: dest.to_path_buf(),
@@ -393,6 +409,18 @@ pub fn restore(
     dry_run: bool,
     overwrite: bool,
 ) -> Result<RestoreOutcome> {
+    restore_with_progress(pack_path, dest_db, remap, dry_run, overwrite, &|_| {})
+}
+
+pub fn restore_with_progress(
+    pack_path: &Path,
+    dest_db: &Path,
+    remap: &[Remap],
+    dry_run: bool,
+    overwrite: bool,
+    progress: &dyn Fn(&str),
+) -> Result<RestoreOutcome> {
+    progress("正在读取整库包");
     let entries = zip_read(pack_path)?;
     let manifest = inspect(pack_path)?;
 
@@ -1032,6 +1060,88 @@ mod tests {
         assert_eq!(report.media, 3);
         assert!(!pending.exists());
     }
+    /// 重新打包失败时，旧包必须还在（以前是先把旧包删了再写）。
+    #[test]
+    fn failed_repack_keeps_old_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("photos");
+        fs::create_dir_all(&root).unwrap();
+        let db = seed_db(dir.path(), root.to_str().unwrap());
+        let dest = dir.path().join("family.wanpack");
+
+        pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true }).unwrap();
+        let before = fs::read(&dest).unwrap();
+        assert!(!before.is_empty());
+
+        // 把源库弄坏：新包一定打不出来
+        fs::write(&db, b"this is not a sqlite database").unwrap();
+        let err = pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true });
+        assert!(err.is_err(), "坏库还能打包成功？");
+
+        assert!(dest.exists(), "旧包被删了");
+        assert_eq!(fs::read(&dest).unwrap(), before, "旧包内容被破坏了");
+    }
+
+    /// 换库时旧库的 WAL 要跟着备份走：里面的提交不能丢。
+    #[test]
+    fn swap_backup_keeps_wal_and_recent_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let live = cache.join("wanflow.db");
+
+        // 建一个在用库，并写入一条只存在于 WAL 里的数据（不 checkpoint）
+        let conn = {
+            let mut c = crate::db::init(&live).unwrap();
+            c.execute_batch("PRAGMA wal_autocheckpoint=0;").unwrap();
+            c.execute(
+                "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash,
+                                   base_time, time_source, scanned_at)
+                 VALUES ('/x/wal_only.jpg', 'wal_only.jpg', 'jpg', 'image', 1, 0, 'h_wal', 0, 'exif', 0)",
+                [],
+            )
+            .unwrap();
+            c
+        };
+        // 故意不 drop（drop 会 checkpoint 并删掉 WAL）
+        std::mem::forget(conn);
+        assert!(cache.join("wanflow.db-wal").exists(), "前提：WAL 应存在");
+
+        // 造一个待替换库
+        let root = dir.path().join("photos");
+        fs::create_dir_all(&root).unwrap();
+        let src = dir.path().join("src.db");
+        {
+            let c = crate::db::init(&src).unwrap();
+            c.execute(
+                "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash,
+                                   base_time, time_source, scanned_at)
+                 VALUES ('/y/new.jpg', 'new.jpg', 'jpg', 'image', 1, 0, 'h_new', 0, 'exif', 0)",
+                [],
+            )
+            .unwrap();
+        }
+        fs::copy(&src, cache.join(PENDING_NAME)).unwrap();
+
+        let report = apply_pending_swap(&cache).unwrap().unwrap();
+        let backup = PathBuf::from(&report.backup);
+
+        // 旧库连同 WAL 都在，且打开备份能看到只存在于 WAL 的那条
+        assert!(backup.exists(), "备份缺失");
+        assert!(
+            PathBuf::from(format!("{}-wal", backup.display())).exists(),
+            "备份缺少 -wal，最近的提交会丢"
+        );
+        let bconn = Connection::open_with_flags(
+            &backup,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )
+        .unwrap();
+        let n: i64 = bconn
+            .query_row("SELECT COUNT(*) FROM media WHERE filename='wal_only.jpg'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "备份里丢了 WAL 中的提交");
+    }
 }
 
 // ── 替换在用库（启动时生效）─────────────────────────────────
@@ -1071,7 +1181,17 @@ pub fn apply_pending_swap(cache: &Path) -> Result<Option<SwapReport>> {
     let backup = cache.join(format!("wanflow.db.bak-{ts}"));
     if live.exists() {
         fs::rename(&live, &backup)?;
-        // 旧库的 WAL / SHM 不能留给新库
+        // 旧库的 WAL 里可能还有尚未 checkpoint 的提交（标签、决策）。
+        // 以前直接删掉 = 备份缺最近的数据；现在连同 WAL/SHM 一起改名到备份旁边，
+        // 备份仍是自洽的 SQLite 库（打开 <backup> 时会自动回放 <backup>-wal）。
+        for suffix in ["-wal", "-shm"] {
+            let from = cache.join(format!("wanflow.db{suffix}"));
+            if from.exists() {
+                let to = PathBuf::from(format!("{}{suffix}", backup.display()));
+                fs::rename(&from, &to)?;
+            }
+        }
+        // 新库不能继承旧库的 WAL/SHM：上面已经把它们移走，这里只做兜底清理
         let _ = fs::remove_file(cache.join("wanflow.db-wal"));
         let _ = fs::remove_file(cache.join("wanflow.db-shm"));
     }
@@ -1120,10 +1240,23 @@ pub fn restore_to_pending(
     remap: &[Remap],
     dry_run: bool,
 ) -> Result<RestoreOutcome> {
+    restore_to_pending_with_progress(pack_path, cache, remap, dry_run, &|_| {})
+}
+
+pub fn restore_to_pending_with_progress(
+    pack_path: &Path,
+    cache: &Path,
+    remap: &[Remap],
+    dry_run: bool,
+    progress: &dyn Fn(&str),
+) -> Result<RestoreOutcome> {
+    progress("正在校验整库包");
     let pending = cache.join(PENDING_NAME);
     // pending 是上次没换成的残留，直接覆盖
     if pending.exists() {
         let _ = fs::remove_file(&pending);
     }
     restore(pack_path, &pending, remap, dry_run, true)
+
+
 }

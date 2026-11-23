@@ -1,7 +1,8 @@
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 /// 扫描进度（前端轮询 + 事件推送）
 #[derive(Clone, Serialize, Default)]
@@ -22,6 +23,8 @@ pub struct ScanSummary {
     pub images: usize,
     pub videos: usize,
     pub dup_groups: Option<usize>,
+    /// 用户中途点了「停止」：已入库的部分保留，后续分组/统计跳过
+    pub cancelled: bool,
 }
 
 pub struct AppState {
@@ -30,4 +33,8 @@ pub struct AppState {
     pub scan: Mutex<ScanStatus>,
     pub analyze: Mutex<ScanStatus>,
     pub export: Mutex<ScanStatus>,
+    /// 长任务的取消位。任务开始时清零，用户点「停止」时置位，
+    /// 扫描/分析在每块（64/50 张）边界检查一次。
+    pub cancel_scan: Arc<AtomicBool>,
+    pub cancel_analyze: Arc<AtomicBool>,
 }

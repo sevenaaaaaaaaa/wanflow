@@ -61,9 +61,13 @@ interface AnalyzeDone {
   scored: number;
   bursts: number;
   suggestions: number;
+  stopped?: boolean;
 }
 const suggestionCount = ref(0);
 let scanTimer: number | undefined;
+// 已点过「停止」，等块边界生效
+const scanStopping = ref(false);
+const analyzeStopping = ref(false);
 let unlisteners: (() => void)[] = [];
 
 // —— 撤销 toast ——
@@ -189,10 +193,33 @@ function pollScan() {
     if (!scan.value.running) {
       window.clearInterval(scanTimer);
       scanTimer = undefined;
+      scanStopping.value = false;
       if (scan.value.phase && scan.value.phase !== "完成") showToast(`导入失败: ${scan.value.phase}`);
       await refresh();
     }
   }, 400);
+}
+
+async function stopScan() {
+  scanStopping.value = true;
+  try {
+    const accepted = await api.cancelTask("scan");
+    if (!accepted) scanStopping.value = false;
+  } catch (e) {
+    scanStopping.value = false;
+    showToast(`停止失败：${errText(e)}`);
+  }
+}
+
+async function stopAnalyze() {
+  analyzeStopping.value = true;
+  try {
+    const accepted = await api.cancelTask("analyze");
+    if (!accepted) analyzeStopping.value = false;
+  } catch (e) {
+    analyzeStopping.value = false;
+    showToast(`停止失败：${errText(e)}`);
+  }
 }
 
 async function runAnalyze() {
@@ -494,7 +521,12 @@ onMounted(async () => {
       listen<AnalyzeDone>("analyze://done", async (e) => {
         analyze.value = { running: false, phase: "完成", done: 0, total: 0, current: "" };
         await refresh();
+        analyzeStopping.value = false;
         const s = e.payload;
+        if (s?.stopped) {
+          showToast(`已停止分析：已完成 ${s.scored} 张评分，其余下次继续`);
+          return;
+        }
         // 说清「做了多少」，而不是只说「完成」
         const bits: string[] = [];
         if (s?.scored) bits.push(`评了 ${s.scored} 张`);
@@ -507,11 +539,16 @@ onMounted(async () => {
         showToast(`分析没有完成：${errText(e.payload)}`);
       }),
       listen<ScanDone>("scan://done", async (e) => {
+        scanStopping.value = false;
         const s = e.payload;
         const err = scan.value.phase && scan.value.phase !== "完成" ? scan.value.phase : "";
         await refresh();
         if (err) return; // 失败由 pollScan 统一提示，避免两条 toast 打架
         if (!s) return;
+        if (s.cancelled) {
+          showToast(`已停止导入：新增 ${s.inserted} 张，其余下次继续`);
+          return;
+        }
         // 导入完成必须有回执：以前是静默刷新，用户不知道到底进了多少张
         const bits: string[] = [];
         if (s.inserted) bits.push(`新增 ${s.inserted} 张`);
@@ -657,6 +694,9 @@ function topbarLeave() {
       :done="scan.done"
       :total="scan.total"
       :current="scan.current"
+      cancellable
+      :stopping="scanStopping"
+      @cancel="stopScan"
     />
     <TaskProgress
       v-else-if="analyze.running"
@@ -665,6 +705,9 @@ function topbarLeave() {
       :done="analyze.done"
       :total="analyze.total"
       :current="analyze.current"
+      cancellable
+      :stopping="analyzeStopping"
+      @cancel="stopAnalyze"
     />
 
     <!-- 读库失败：不许装成空库 -->

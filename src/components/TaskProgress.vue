@@ -14,9 +14,15 @@ const props = withDefaults(
     current?: string;
     /** 总量未知时用不定进度（来回滑动） */
     indeterminate?: boolean;
+    /** 是否可停止（扫描 / 分析已支持，导出暂未接） */
+    cancellable?: boolean;
+    /** 已经点过停止，等块边界生效 */
+    stopping?: boolean;
   }>(),
-  { phase: "", done: 0, total: 0, current: "", indeterminate: false },
+  { phase: "", done: 0, total: 0, current: "", indeterminate: false, cancellable: false, stopping: false },
 );
+
+const emit = defineEmits<{ cancel: [] }>();
 
 const pct = computed(() => {
   if (props.indeterminate || !props.total) return null;
@@ -78,6 +84,13 @@ const currentText = computed(() => {
 
     <div v-if="currentText" class="file" :title="current">{{ currentText }}</div>
     <div v-else class="file quiet">正在准备…</div>
+
+    <div class="foot" v-if="cancellable">
+      <button class="stop" :disabled="stopping" @click="emit('cancel')">
+        {{ stopping ? "正在停止…" : "停止" }}
+      </button>
+      <span class="hint" v-if="stopping">正在收尾，已处理的部分会保留</span>
+    </div>
   </aside>
 </template>
 
@@ -175,6 +188,32 @@ const currentText = computed(() => {
   color: var(--text-4);
   opacity: 0.7;
 }
+.foot {
+  margin-top: var(--sp-10);
+  padding-top: var(--sp-8);
+  border-top: 0.5px solid var(--border-1);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.foot .stop {
+  padding: var(--sp-4) var(--sp-10);
+  font-size: var(--fs-1);
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+}
+.foot .stop:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+.foot .stop:disabled {
+  opacity: 0.6;
+}
+.foot .hint {
+  font-size: var(--fs-1);
+  color: var(--text-3);
+}
+
 @media (max-width: 860px) {
   .task-card {
     right: var(--sp-10);

@@ -35,15 +35,32 @@ pub fn run() {
                 Ok(None) => {}
                 Err(e) => eprintln!("[wanpack] 替换库失败：{e}"),
             }
-            let conn = db::init(&cache.join("wanflow.db")).map_err(|e| {
-                anyhow_err(format!("数据库初始化失败: {e}"))
-            })?;
+            let db_path = cache.join("wanflow.db");
+            // 打不开库时不许直接闪退：以前 map_err + ? 会让进程无声退出，
+            // 用户只看到 App 一闪而过。这里先弹一个能看懂的框，说清位置与两条出路。
+            let conn = match db::init(&db_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    use tauri_plugin_dialog::DialogExt;
+                    let msg = format!(
+                        "打不开照片库数据库，WanFlow 这次无法启动。\n\n原因：{e}\n位置：{}\n\n可以这样做：\n1) 退出后把 wanflow.db 改名备份，重新打开 App 会新建一个空库；\n2) 或者用 .wanpack 整库包恢复之前的库。\n\n原始照片不会被修改。",
+                        db_path.display()
+                    );
+                    app.dialog()
+                        .message(msg)
+                        .title("WanFlow 无法启动")
+                        .blocking_show();
+                    return Err(anyhow_err(format!("数据库初始化失败: {e}")));
+                }
+            };
             app.manage(state::AppState {
                 db: Mutex::new(conn),
                 cache_dir: cache,
                 scan: Mutex::new(state::ScanStatus::default()),
                 analyze: Mutex::new(state::ScanStatus::default()),
                 export: Mutex::new(state::ScanStatus::default()),
+                cancel_scan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                cancel_analyze: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             });
             Ok(())
         })
@@ -55,6 +72,7 @@ pub fn run() {
             commands::unlink_source,
             commands::list_sources,
             commands::get_scan_status,
+            commands::cancel_task,
             commands::list_media,
             commands::stats,
             commands::set_decision,

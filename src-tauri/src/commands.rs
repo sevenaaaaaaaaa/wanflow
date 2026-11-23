@@ -7,6 +7,7 @@ use crate::{db, scanner, state::{AppState, ScanStatus, ScanSummary}, timefix};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -42,6 +43,8 @@ pub(crate) fn guard_scan(state: &State<'_, AppState>) -> Result<(), String> {
         return Err("已有导入/扫描在进行中".into());
     }
     *s = ScanStatus { running: true, phase: "准备中".into(), ..Default::default() };
+    // 上一轮如果被取消过，取消位还留着；每次开始前清零，否则新任务会立刻「被停止」
+    state.cancel_scan.store(false, Ordering::Relaxed);
     Ok(())
 }
 
@@ -63,6 +66,7 @@ pub fn import_folder(
     }
     guard_scan(&state)?;
     let cache = state.cache_dir.clone();
+    let cancel = state.cancel_scan.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
@@ -74,7 +78,14 @@ pub fn import_folder(
                     ScanStatus { running: true, phase: "扫描中".into(), done, total, current: current.into() },
                 );
             };
-            Ok(scanner::scan_core(&root, conn, &cache2.join("thumbs"), &progress, Some(source_id)))
+            Ok(scanner::scan_core(
+                &root,
+                conn,
+                &cache2.join("thumbs"),
+                &progress,
+                &|| cancel.load(Ordering::Relaxed),
+                Some(source_id),
+            ))
         };
         with_scan_conn(app, cache, run);
     });
@@ -91,6 +102,7 @@ pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Resu
     }
     guard_scan(&state)?;
     let cache = state.cache_dir.clone();
+    let cancel = state.cancel_scan.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
@@ -111,7 +123,14 @@ pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Resu
                 progress(0, 0, "正在读取照片图库（osxphotos）");
                 match query_osxphotos(&bin, &progress) {
                     Ok(files) if !files.is_empty() => {
-                        let summary = scanner::ingest_paths(conn, files, &cache2.join("thumbs"), &progress, Some(source_id));
+                        let summary = scanner::ingest_paths(
+                            conn,
+                            files,
+                            &cache2.join("thumbs"),
+                            &progress,
+                            &|| cancel.load(Ordering::Relaxed),
+                            Some(source_id),
+                        );
                         touch_source(conn, source_id);
                         return Ok(summary);
                     }
@@ -120,7 +139,7 @@ pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Resu
             } else {
                 progress(0, 0, "未安装 osxphotos，使用直扫模式（建议安装以获得更准的文件名）");
             }
-            let summary = scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, Some(source_id));
+            let summary = scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(source_id));
             touch_source(conn, source_id);
             Ok(summary)
         };
@@ -142,6 +161,7 @@ pub struct WebdavConfig {
 pub fn import_webdav(app: AppHandle, state: State<'_, AppState>, config: WebdavConfig) -> Result<(), String> {
     guard_scan(&state)?;
     let cache = state.cache_dir.clone();
+    let cancel = state.cancel_scan.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
@@ -211,7 +231,7 @@ pub fn import_webdav(app: AppHandle, state: State<'_, AppState>, config: WebdavC
                     "scan://progress",
                     ScanStatus { running: true, phase: "扫描中".into(), done, total, current: current.into() },
                 );
-            }, Some(source_id));
+            }, &|| cancel.load(Ordering::Relaxed), Some(source_id));
             touch_source(conn, source_id);
             Ok(summary)
         };
@@ -234,6 +254,7 @@ pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
     };
     guard_scan(&state)?;
     let cache = state.cache_dir.clone();
+    let cancel = state.cancel_scan.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
@@ -247,18 +268,25 @@ pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
             let summary = match kind.as_str() {
                 "folder" | "qq" => {
                     let path = root.ok_or("来源缺少路径")?;
-                    scanner::scan_core(Path::new(&path), conn, &cache2.join("thumbs"), &progress, Some(id))
+                    scanner::scan_core(
+                        Path::new(&path),
+                        conn,
+                        &cache2.join("thumbs"),
+                        &progress,
+                        &|| cancel.load(Ordering::Relaxed),
+                        Some(id),
+                    )
                 }
                 "photos" => {
                     let originals = dirs_home().join("Pictures/Photos Library.photoslibrary/originals");
                     if let Some(bin) = find_osxphotos() {
                         if let Ok(files) = query_osxphotos(&bin, &progress) {
-                            scanner::ingest_paths(conn, files, &cache2.join("thumbs"), &progress, Some(id))
+                            scanner::ingest_paths(conn, files, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
                         } else {
-                            scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, Some(id))
+                            scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
                         }
                     } else {
-                        scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, Some(id))
+                        scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
                     }
                 }
                 "webdav" => {
@@ -297,7 +325,7 @@ pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
                             },
                         );
                     }
-                    scanner::scan_core(Path::new(&staging), conn, &cache2.join("thumbs"), &progress, Some(id))
+                    scanner::scan_core(Path::new(&staging), conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
                 }
                 other => return Err(format!("未知来源类型: {other}")),
             };
@@ -492,12 +520,30 @@ fn finish_scan(app: &AppHandle, summary: ScanSummary, error: String) {
         let mut s = lock(&state.scan);
         *s = ScanStatus { running: false, phase: if error.is_empty() { "完成".into() } else { error.clone() }, ..Default::default() };
     }
+    state.cancel_scan.store(false, Ordering::Relaxed);
     let _ = app.emit("scan://done", &summary);
 }
 
 #[tauri::command]
 pub fn get_scan_status(state: State<'_, AppState>) -> ScanStatus {
     lock(&state.scan).clone()
+}
+
+/// 请求停止正在进行的导入 / 分析。
+/// 真正的停止发生在下一个「块边界」（扫描 64 张、分析 50 张）：
+/// 已完成的事务保留，所以停下来不会留下半条数据。
+#[tauri::command]
+pub fn cancel_task(kind: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let (flag, running) = match kind.as_str() {
+        "scan" => (&state.cancel_scan, lock(&state.scan).running),
+        "analyze" => (&state.cancel_analyze, lock(&state.analyze).running),
+        other => return Err(format!("未知任务类型: {other}")),
+    };
+    if !running {
+        return Ok(false);
+    }
+    flag.store(true, Ordering::Relaxed);
+    Ok(true)
 }
 
 // ============ 查询 ============
@@ -1059,6 +1105,7 @@ pub struct AnalyzeSummary {
     pub scored: usize,
     pub bursts: usize,
     pub suggestions: usize,
+    pub stopped: bool,
 }
 
 #[tauri::command]
@@ -1071,6 +1118,8 @@ pub fn analyze_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), Str
         *a = ScanStatus { running: true, phase: "准备中".into(), ..Default::default() };
     }
     let cache = state.cache_dir.clone();
+    let cancel = state.cancel_analyze.clone();
+    cancel.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = match db::init(&cache.join("wanflow.db")) {
             Ok(c) => c,
@@ -1093,13 +1142,13 @@ pub fn analyze_all(app: AppHandle, state: State<'_, AppState>) -> Result<(), Str
                         current: current.into(),
                     },
                 );
-            })
+            }, &|| cancel.load(Ordering::Relaxed))
         }));
         match analyzed {
             Ok(s) => match s {
                 Ok(s) => finish_analyze(
                     &app,
-                    AnalyzeSummary { scored: s.scored, bursts: s.bursts, suggestions: s.suggestions },
+                    AnalyzeSummary { scored: s.scored, bursts: s.bursts, suggestions: s.suggestions, stopped: s.stopped },
                     String::new(),
                 ),
                 Err(e) => finish_analyze(&app, AnalyzeSummary::default(), e),
@@ -1120,6 +1169,7 @@ fn finish_analyze(app: &AppHandle, summary: AnalyzeSummary, error: String) {
             ..Default::default()
         };
     }
+    state.cancel_analyze.store(false, Ordering::Relaxed);
     if !error.is_empty() {
         let _ = app.emit("analyze://error", error);
     }
@@ -1242,8 +1292,10 @@ pub fn wanpack_plan(
     crate::wanpack::plan(&db, Path::new(&dest)).map_err(|e| e.to_string())
 }
 
+/// 打包可能几百 MB：必须在阻塞线程池里跑，并且报阶段进度。
+/// 以前是同步命令，直接压在主线程上——窗口整段假死、看起来像崩了。
 #[tauri::command]
-pub fn wanpack_pack(
+pub async fn wanpack_pack(
     app: AppHandle,
     state: State<'_, AppState>,
     dest: String,
@@ -1251,9 +1303,19 @@ pub fn wanpack_pack(
     overwrite: bool,
 ) -> Result<crate::wanpack::PackOutcome, String> {
     let db = state.cache_dir.join("wanflow.db");
+    drop(state);
     let version = app.package_info().version.to_string();
     let opts = crate::wanpack::PackOptions { overwrite };
-    crate::wanpack::pack(&db, Path::new(&dest), &version, dry_run, &opts).map_err(|e| e.to_string())
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let progress = |stage: &str| {
+            let _ = app2.emit("wanpack://progress", stage.to_string());
+        };
+        crate::wanpack::pack_with_progress(&db, Path::new(&dest), &version, dry_run, &opts, &progress)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("打包任务异常：{e}"))?
 }
 
 #[tauri::command]
@@ -1262,7 +1324,8 @@ pub fn wanpack_inspect(pack: String) -> Result<crate::wanpack::Manifest, String>
 }
 
 #[tauri::command]
-pub fn wanpack_restore(
+pub async fn wanpack_restore(
+    app: AppHandle,
     state: State<'_, AppState>,
     pack: String,
     dest: String,
@@ -1274,22 +1337,55 @@ pub fn wanpack_restore(
     if Path::new(&dest) == live {
         return Err("不能直接覆盖正在使用的库：请先恢复成本副本，确认无误后再替换".into());
     }
-    crate::wanpack::restore(Path::new(&pack), Path::new(&dest), &remap, dry_run, overwrite)
+    drop(state);
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let progress = |stage: &str| {
+            let _ = app2.emit("wanpack://progress", stage.to_string());
+        };
+        crate::wanpack::restore_with_progress(
+            Path::new(&pack),
+            Path::new(&dest),
+            &remap,
+            dry_run,
+            overwrite,
+            &progress,
+        )
         .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("恢复任务异常：{e}"))?
 }
 
 
 // —— 整库替换：写 pending，下次启动交换 ——
 
 #[tauri::command]
-pub fn wanpack_restore_live(
+pub async fn wanpack_restore_live(
+    app: AppHandle,
     state: State<'_, AppState>,
     pack: String,
     remap: Vec<crate::wanpack::Remap>,
     dry_run: bool,
 ) -> Result<crate::wanpack::RestoreOutcome, String> {
-    crate::wanpack::restore_to_pending(Path::new(&pack), &state.cache_dir, &remap, dry_run)
+    let cache = state.cache_dir.clone();
+    drop(state);
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let progress = |stage: &str| {
+            let _ = app2.emit("wanpack://progress", stage.to_string());
+        };
+        crate::wanpack::restore_to_pending_with_progress(
+            Path::new(&pack),
+            &cache,
+            &remap,
+            dry_run,
+            &progress,
+        )
         .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("恢复任务异常：{e}"))?
 }
 
 #[tauri::command]

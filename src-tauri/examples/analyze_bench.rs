@@ -9,7 +9,7 @@ fn main() {
         if done % 200 == 0 || done == total {
             println!("[{done}/{total}] {current}");
         }
-    })
+    }, &|| false)
     .expect("分析失败");
     println!(
         "完成：评分 {} 张，连拍组 {}，建议 {} 条，耗时 {:.1}s",
