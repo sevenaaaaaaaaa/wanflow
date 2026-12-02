@@ -7,6 +7,8 @@
 
 ## 一句话现状
 
+**v0.2.8+（2026-12-02 未发版，main 在 v0.2.8 之上推进 6 个提交）**：补齐工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run`/清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。
+
 **v0.2.8（2026-11-23）· 可用性清理第三波**：智能面板结果可直接「加入选区」（语义搜索 / 智能精选 / 对话选片 / 精选集详情四处）；历史抽屉逐条撤销（新增 `undo_to`：点哪条撤到哪条之前，点已撤销的重做到那条），并修掉「智能初筛」撤销后建议不回 pending 的真 bug；网格 Shift+方向键 / Shift+点击 / Esc 改成区间替换（能缩能清），补 `role=listbox` + `aria-activedescendant`，P/X/U/星级有选区时作用于整个选区。`cargo test` 88 passed / 0 failed / 2 ignored；dmg `WanFlow_0.2.8_aarch64.dmg` 17.17 MiB。
 
 **v0.2.7（2026-11-23）· 收尾五项**：导入写入失败单独计数（回执写「N 张没能入库」，不再冒充未变化）；导出清单写失败/被改坏会提示（避免重复复制）；Esc 补齐整库包与家人面板；搜索结果可点开看大图；旧库备份只留最近 3 份、孤立缩略图（>24h 且无引用）自动清理。`cargo test` 85 passed / 0 failed / 2 ignored。
@@ -33,14 +35,16 @@
 | 场景聚类 | 引擎 a056b65 + UI 2893e41 已提交；真实库已下 CLIP 模型并嵌入 30/30、重建 30 场（二次 rebuild `changed=0`）；校准工具 21f4bb9 | 真实库 30 张是彼此无关的风景照，**没有同场景多拍**，跨设备合并率只能用代理变体测（0.82 时 85.6%、误并 0）；需要真实家庭照片定稿 | DSH / lead |
 | 视觉扁平化 | 52ac1c5 已提交（`npm run build` 通过 + 浏览器截图核对），等用户试用 | 需 `npm run tauri dev` 在真实照片下看三处：相纸白平衡、悬浮层分界、11px 小字 | DSH / lead |
 | 设计系统接入 | 已发版 0.2.0：浅色默认 + 暖纸/青；`design-system/wanflow/MASTER.md` 为唯一口径 | 真实照片下看青强调是否太亮、浅色下相纸与底色的分层是否够 | DSH / lead |
-| 批量处理 v0.3（入册） | b9b9653：选中 → Dock「入册」/ ⌘K「加入精选集…」，可加入已有集或新建并收下；后端 `INSERT OR IGNORE` 幂等，重复加入只报新增数 | 真机点一遍（`npm run tauri dev`）；下一步做「移除出册 / 按相册视图」 | DSH / lead（2026-11-09） |
+| 批量处理 v0.3（入册 / 出册 / 按相册视图） | b9b9653 + aed14d5：`ListQuery.album_id` + 网格常驻精选集筛选条 + `AlbumModal` 批量加入/移出 + Dock「移出本册」+ `SmartPanel` 跳转网格浏览 | 真机点一遍（`npm run tauri dev`） | Antigravity（2026-12-02） |
 | 家人 / 人脸 / AI 功能线（恢复合并） | 已合并到 v0.2.1 基线（3346fd4 快照 → a743b26 合并）；cargo test 54 绿、npm run build 通过；顶栏「家人」入口 + FamilyPanel 就位 | 需真机 `npm run tauri dev` 验收：人脸聚类质量、家人注册/按人筛选、AI 精选（agent_select 走 Ollama）；未发版 | DSH / lead（2026-11-07） |
-| 标签（v0.3 属性批量 v1） | 引擎 + UI 就位：`tags` / `tag_ops` 事件表 + `tag_members` 视图，打 / 取消标签可整体 ⌘Z 撤销；Dock「标签」、⌘K「打标签…」、⌘K「只看标签 X」；5 个 Rust 单测，cargo test 62 绿、npm run build 通过；浏览器演示库可用 | 真机 `npm run tauri dev` 验收；缩略图上的标签 chip 与常驻筛选入口还没做（留 v1.1） | DSH / lead（2026-11-09） |
+| 标签（v0.3 属性批量 v1.1） | 引擎 + UI 完整就位：`MediaItem.tags` 批量回填、缩略图左下角标签 chip（点击即筛选）、网格常驻标签筛选条；打/取消标签仍走事件溯源可 ⌘Z 撤销 | 真机 `npm run tauri dev` 验收 | Antigravity（2026-12-02） |
 | 应用内检查更新 | 已实现并冒烟：⌘K「帮助 → 检查更新…」+ 欢迎页版本行入口；匿名调 GitHub Release 比对 `__APP_VERSION__`；截图 docs/shots/smoke-update-check.png | 真机验收；随下次发版生效 | DSH / lead（2026-11-07） |
 | 视觉审计整改（unslop × landing-page-design） | Top1-3 已完成（903a4fd）：面板 emoji→线框图标 13 处（新增 6 个图标）、非 token 色归位（#fca5a5→--danger-ink、#fff→--on-accent、Arena 旧主题迁移）、动效收敛（删弹簧/弹跳曲线、悬停位移 ≤2px、入场改淡入、--dur-2 对齐 200ms）；`npm run build` 通过 | Top4（间距/字号尺度化）与 Top5（演示样片假照片）未做，需单独排期 | DSH / lead（2026-11-09） |
 | 间距 token 化（Top4-A） | ab1e56b：292 处间距声明 → `var(--sp-<px>)`，13 个组件/样式文件；`tokens.css` 间距阶梯改成按像素值命名并补全现有 29 个值；4 处 12.5/13.5px 字号回 `--fs-2/--fs-3`；`var(--sp-*)` 使用 402 次、裸 px 残余 0；**解析 token 后编译产物与改动前逐字符相同（零观感）** | 已随 **0.2.3 发版**；下一轮才是向 4pt 网格收敛（B 案，观感会变）；另有 `.ai-progress` 的硬编码紫 `#a78bfa` 未处理（无对应 token，换色会改观感，待定） | DSH / lead（2026-11-09） |
 | v0.2.2 收尾 | 1a7a1d4：进度提示 ⏳ → `Icon time`（FamilyPanel/SmartPanel 各 1 处），package / package-lock / tauri.conf / Cargo 四处置 0.2.2；`npm run build` 1.50s 通过、`src/` 内 ⏳ 残留 0；release 产物 `WanFlow.app` 48M（Info.plist 0.2.2）、dmg 18.0 MiB 校验通过；`/Applications/WanFlow.app` 已替换并启动（2 窗口：主窗 1360×860） | 真机点一遍进度提示外观；**push 分支 / 合并 main / 发 GitHub Release 待授权** | DSH / lead（2026-11-09） |
-| .wanpack 整库打包（引擎 + 入口 + 换库） | 引擎 `wanpack.rs`（manifest + store-only zip + VACUUM INTO + sha256 + 路径重映射 + 原子落盘）；界面 `WanpackModal.vue`（打包/恢复，恢复含来源目录映射与「直接替换当前库」）；换库走 `wanflow.db.pending` → 启动前交换，旧库自动备份 `wanflow.db.bak-<ts>`，成功后写标记提示一次；10 个单测（含待换库完整性拒收、WAL 清理、端到端换库）+ 真实库冒烟 | 未做：`--with-media` 二期（带照片字节的包） | DSH / lead（2026-11-10） |
+| .wanpack 整库打包（一期 + 二期 `--with-media`） | f6dceb9：流式 store-only ZIP 读写（64 KB 分块）+ 原片随包打包/解包 SHA256 校验 + 恢复 dry-run + 换库 `wanflow.db.pending`；`WanpackModal.vue` 支持勾选带原片与预览恢复方案 | 真机点一遍带原片打包与解包 | Antigravity（2026-12-02） |
+| M4 本地 ONNX 质量模型 | c76a514：`quality_onnx.rs` 接入 NIMA/MUSIQ 本地 ONNX 推理（自适应 NCHW/NHWC，55% ONNX + 45% CV 融合，未装模型自动回退纯 CV）；`SmartPanel` 提供下载/本地 `.onnx` 导入入口 | 真机下载或导入 `.onnx` 后点「质量分析」验证重评效果 | Antigravity（2026-12-02） |
+| P2 体验打磨 | 0b50853：去 `dry-run`/清晰度术语、故事线常驻导入入口（左栏/窄屏日签/完成页）、精选册点开整页与单张移出 | 真机点一遍精选册弹窗与移出撤销 | Antigravity（2026-12-02） |
 | 可用性第一波（v0.2.4） | 见 docs/PLAN-usability-v0.2.4.md：16 项已修（回执/进度卡/人话错误/确认层/对比度/重试/空态/panic 兜底） | 真机点一遍：导入看回执、分析看百分比、断网导出看中文提示、点「移除家人/解除来源/删除精选集」看确认 | DSH / lead（2026-11-23） |
 | P0 六项（v0.2.5） | 可取消 / 打包恢复异步 / partial 原子替换 / WAL 随备份 / 启动失败弹窗 / 导出流式复制；新增 3 条回归测试（取消保留已入库、失败保留旧包、备份含 WAL） | 真机建议：导入大目录中途点「停止」看回执；打包大库时看阶段文案与窗口是否可操作 | DSH / lead（2026-11-23） |
 | P1 四项（v0.2.6） | 时间口径 / 危险按钮分级 / 读屏与焦点 / 智能面板进度解耦 | 真机：看故事线日期是否与照片实际拍摄日一致；悬停删除类按钮是否明显；Tab 键走一遍网格；同时导入+建索引看两个进度是否互不串台 | DSH / lead（2026-11-23） |
@@ -54,7 +58,7 @@
 2. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
 3. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
 4. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
-5. **从蓝图 v0.3 里挑一项**：加密库 / `.wanpack` 打包二期（`--with-media`） / 批量处理（标签 v1.1 / 批量移除出册），建议先做「批量处理」（不涉及加密与协同，风险最低、用户感知最强）。
+5. **发版 v0.2.9（可选）或继续蓝图 v0.3**：本地加密库 / 视觉审计 Top4-B（4pt 网格收敛）/ 演示样片升级（Top5）；本机 `/Applications/WanFlow.app` 目前仍为 0.2.3，可在真机验收后一并打包更新。
 
 ## 阻塞 / 需要人决定
 
@@ -77,8 +81,12 @@
 
 | 日期 | 做了什么 | 回滚方式 |
 |---|---|---|
-| 2026-12-02 | `chore`: 补齐 `vue-tsc` + ESLint + Prettier + `rustfmt.toml` 工程护栏并接入 CI；顺手修掉 `vue-tsc` 抓出的两处静默真 bug（`SuggestionsPanel` Map `v-for` 错位、`App.vue` `topbarBusy` 漏 `.value`） | `git revert <sha>` |
-|---|---|---|
+| 2026-12-02 | `feat`: P2 体验打磨（去术语文案、故事线常驻导入、精选册整页查看与移出）— `0b50853` | `git revert 0b50853` |
+| 2026-12-02 | `feat`: 接入本地 ONNX 美学质量模型（NIMA/IQA 离线融合评分与纯 CV 回退）— `c76a514` | `git revert c76a514` |
+| 2026-12-02 | `feat`: `.wanpack` 二期支持 `--with-media` 流式打包解包与恢复预览 — `f6dceb9` | `git revert f6dceb9` |
+| 2026-12-02 | `feat`: 批量移出精选集与按精选集网格浏览（v0.3 相册闭环）— `aed14d5` | `git revert aed14d5` |
+| 2026-12-02 | `feat`: 标签 v1.1（缩略图标签 chip 与网格常驻标签筛选条）— `3727b23` | `git revert 3727b23` |
+| 2026-12-02 | `chore`: 补齐 `vue-tsc` + ESLint + Prettier + `rustfmt.toml` 工程护栏并接入 CI — `f1ec2ba` | `git revert f1ec2ba` |
 | 2026-11-09 | `feat`: 标签 v1（批量打标 + 按标签筛选 + 可撤销）— 见提交 | `git revert <sha>`（标签表只新增，回退后库里数据仍在，不影响原图） |
 | 2026-11-09 | `feat`: 选中照片可加入已有精选集（批量入册；`add_to_album` / `remove_from_album` + AlbumModal，3 个单测）— b9b9653 | `git revert b9b9653` |
 | 2026-11-09 | `chore`: 发版 v0.2.3（间距 token 化；dmg 17.97 MiB / sha256 `def3a566…`；Release Latest；CI 绿）— 56cd4ac / tag v0.2.3 | 发新版本修，**不删 tag** |

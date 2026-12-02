@@ -980,3 +980,25 @@ git diff --name-only | grep '\.vue$' | xargs grep -nE '#[0-9a-fA-F]{3,8}\b|\brgb
 - `AGENTS.md` / `STATE.md` / `HANDOFF.md` 等手工排版的 Markdown 已在 `.prettierignore` 中排除（`*.md`）。
 
 **回滚**：`git revert <sha>`（纯开发工具链配置与 5 处前端最小修复，不动数据库、不碰原图）。
+
+
+## 2026-12-02 · Antigravity · 开发机（macOS）—— v0.3 / M4 / P2 五项连推（1–6 逐步完成）
+
+**做到哪**：在工程基建（`f1ec2ba`）之上按序完成 5 个独立功能提交，并推送 `origin/main` 触发 GitHub CI 验证：
+1. `3727b23` **标签 v1.1**：`commands.rs` 批量回填 `MediaItem.tags`（不改 `MEDIA_COLS` 列序）；`PhotoGrid.vue` 左下角展示标签 chip（最多 2 枚 + `+N`，点击即按标签筛选）；`App.vue` + `styles.css` 网格顶部常驻 `.subbar` 标签筛选条；新增 Rust 单测 `list_media_attaches_tags_and_respects_undo`。
+2. `aed14d5` **批量移出精选集 + 按精选集浏览**：`ListQuery` 新增 `album_id` 过滤与单测 `list_media_filters_by_album_and_reflects_remove`；`AlbumModal.vue` 增「移出所选」；`App.vue` 筛选条增加精选集 pills、Dock 增加「移出本册」及 ⌘K 精选集筛选命令；`SmartPanel.vue` 增「网格浏览」直跳入口。
+3. `f6dceb9` **`.wanpack --with-media` 二期**：`wanpack.rs` 升级为 64 KB 分块流式 `ZipStreamWriter` + 索引式 `ZipIndex`（零新增 crate 依赖、大库不 OOM）；支持可选打入原片、解包原片逐文件 SHA256/CRC32 校验、恢复 dry-run 预览；兼容一期 metadata-only 包；新增单测 `pack_with_media_roundtrip_and_dry_run_restore`。
+4. `c76a514` **M4 本地 ONNX 美学质量模型**：新增 `src-tauri/src/quality_onnx.rs`（复用 `ort` + `ndarray`，兼容 NIMA 10 档分布与 MUSIQ 单标量、自适应 NCHW/NHWC 输入，支持一键下载 ~12.9 MB `nima_mobilenet_aesthetic.onnx` 或导入本地 `.onnx`，未装模型静默回退纯 CV）；`db.rs` 轻量迁移 `aesthetic` / `quality_model` 列；`analyze.rs` 融合 55% ONNX + 45% CV 并支持切模型后自动重评；`SmartPanel.vue` 展示引擎状态与下载/导入入口；新增 5 条离线单测。
+5. `0b50853` **P2 体验打磨**：`TimeModal` / `ExportModal` / `Storyline` 去掉 `dry-run` / 清晰度术语；`Storyline` 左栏、窄屏日签、完成页常驻导入按钮；右侧「精选册」支持点开整页查看并逐张移出（转待定、支持 ⌘Z 撤销）。
+
+**验证方式**
+```bash
+npm run typecheck                                        # 0 errors
+npm run lint                                             # 0 errors, 0 warnings
+npm run build                                            # ✓ built
+cd src-tauri && cargo test                               # 96 passed; 0 failed; 2 ignored
+```
+
+**回滚**：按功能单独 `git revert <sha>`（`0b50853` / `c76a514` / `f6dceb9` / `aed14d5` / `3727b23` / `f1ec2ba`）；均不改动用户原图，DB 新增列为向后兼容的 `ALTER TABLE ADD COLUMN`。
+
+**未提交的改动**：无（仅未跟踪的 `.mimosa/`，勿动）。
