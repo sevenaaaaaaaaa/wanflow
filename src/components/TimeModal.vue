@@ -108,7 +108,7 @@ async function apply() {
 
         <div class="form-row">
           <button :disabled="!spec || previewing" @click="preview">
-            {{ previewing ? "计算中…" : "预览变更 (dry-run)" }}
+            {{ previewing ? "计算中…" : "先看会改成什么样" }}
           </button>
           <button class="primary" :disabled="!diff || changedCount === 0 || applying" @click="apply">
             {{ applying ? "应用中…" : `应用 ${changedCount} 处变更` }}

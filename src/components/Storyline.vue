@@ -9,6 +9,7 @@ const emit = defineEmits<{
   changed: [payload: { label: string; steps: number }];
   toast: [text: string];
   grid: [];
+  import: [];
   export: [];
   continue: [];
 }>();
@@ -67,7 +68,9 @@ interface Page {
   endTs: number;
   count: number;
   thumbs: string[];
+  items: MediaItem[];
 }
+const inspectPageKey = ref<string | null>(null);
 const kept = ref<MediaItem[]>([]);
 // 精选册记「显影时的那一页」，而不是记日期：keys 只是索引，
 // 日期与跨度随记录走，按天 / 按事件两种成页方式才能并存同一本册子。
@@ -140,11 +143,43 @@ const developed = computed<Page[]>(() => {
       endTs: rec.endTs || list[list.length - 1].effTime,
       count: list.length,
       thumbs: list.slice(0, 4).map((m) => thumbUrl(m)),
+      items: list,
     });
   }
   out.sort((a, b) => b.ts - a.ts);
   return out;
 });
+
+const inspectPage = computed<Page | null>(() =>
+  inspectPageKey.value ? developed.value.find((p) => p.key === inspectPageKey.value) ?? null : null,
+);
+
+async function removeFromAlbumPage(page: Page, m: MediaItem) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await api.setDecision([m.id], "pending", null);
+    const prev = developedPages.value[page.key];
+    if (prev) {
+      const nextIds = (prev.ids.length ? prev.ids : page.items.map((x) => x.id)).filter((id) => id !== m.id);
+      const next = { ...developedPages.value };
+      if (nextIds.length === 0) {
+        delete next[page.key];
+        inspectPageKey.value = null;
+      } else {
+        next[page.key] = { ...prev, ids: nextIds };
+      }
+      developedPages.value = next;
+      try { localStorage.setItem(PAGES_KEY, JSON.stringify(next)); } catch { /* 忽略 */ }
+    }
+    emit("changed", { label: `已从精选册移出「${m.filename}」（转待定）`, steps: 1 });
+    await load(true);
+  } catch (e) {
+    emit("toast", `移出失败：${errText(e)}`);
+  } finally {
+    busy.value = false;
+  }
+}
 
 const pad2 = (n: number) => (n < 10 ? "0" + n : String(n));
 function parts(ts: number) {
@@ -411,18 +446,18 @@ const dateLine = computed(() => {
 });
 const folio = computed(() => developed.value.length + 1);
 
-// 把「为什么是这几张」摊开：创新交互不该是黑箱
+// 把「为什么是这几张」摊开：用人话说明，不堆指标术语
 const pickWhy = computed(() => {
   const day = active.value;
   if (!day || !chosen.value.length) return "";
   const best = chosen.value.filter((m) => m.burstBest === 1).length;
   const minQ = Math.min(...chosen.value.map((m) => m.quality ?? 0));
   const bits: string[] = [];
-  if (best) bits.push("连拍最佳 " + best);
-  bits.push("清晰度 " + Math.round(minQ) + "+");
+  if (best) bits.push("连拍最佳 " + best + " 张");
+  bits.push(minQ >= 55 ? "已避开模糊和曝光失误" : minQ >= 35 ? "已避开明显模糊" : "已按画质优先排好");
   const left = day.items.length - chosen.value.length;
-  if (left > 0) bits.push("舍 " + left + " 张");
-  return "自动挑：" + bits.join(" · ");
+  if (left > 0) bits.push("其余 " + left + " 张放待定");
+  return "为你挑出：" + bits.join(" · ");
 });
 
 function burstCount(m: MediaItem) {
@@ -740,7 +775,15 @@ watch(() => developed.value.length, (n, o) => {
   if (tourOpen.value && tourStep.value === 3 && n > o) finishTour();
 });
 
+function onSheetEsc(e: KeyboardEvent) {
+  if (inspectPageKey.value && e.key === "Escape") {
+    e.stopPropagation();
+    inspectPageKey.value = null;
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener("keydown", onSheetEsc, true);
   await load();
   root.value?.focus({ preventScroll: true });
   let seen = "";
@@ -752,6 +795,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.clearTimeout(tourTimer);
+  window.removeEventListener("keydown", onSheetEsc, true);
   document.removeEventListener("keydown", onTourKey, true);
   window.removeEventListener("resize", measureTour);
 });
@@ -777,6 +821,7 @@ defineExpose({ startTour });
       <p>{{ stats?.keeps ?? 0 }} 张留了下来。可以去网格里补挑，或者直接成册。</p>
       <div class="done-actions">
         <button class="primary" @click="emit('grid')">回到网格</button>
+        <button @click="emit('import')"><Icon name="folder" :size="13" /> 导入更多</button>
         <button @click="emit('export')">导出精选集</button>
       </div>
       <div class="done-stats">
@@ -791,6 +836,12 @@ defineExpose({ startTour });
         <div class="tl-head">
           <span class="tl-kicker">待挑</span>
           <span class="tl-count">{{ days.length }} {{ groupUnit }}</span>
+          <button
+            type="button"
+            class="tl-import"
+            title="导入新的照片或视频文件夹（⌘I）"
+            @click="emit('import')"
+          ><Icon name="folder" :size="12" /> 导入</button>
         </div>
         <button
           class="tl-continue"
@@ -854,6 +905,9 @@ defineExpose({ startTour });
         <nav class="day-rail" aria-label="按页翻页">
           <button class="rail-continue" :class="{ done: !(props.unreviewed ?? 0) }" @click="emit('continue')">
             {{ (props.unreviewed ?? 0) ? `继续 ${props.unreviewed}` : "去精选" }}
+          </button>
+          <button type="button" class="rail-import" title="导入照片/视频（⌘I）" @click="emit('import')">
+            <Icon name="folder" :size="12" /> 导入
           </button>
           <div class="rail-switch" role="group" aria-label="成页方式">
             <button :class="{ on: groupMode === 'day' }" :aria-pressed="groupMode === 'day'" @click="setGroupMode('day')">按天</button>
@@ -1008,11 +1062,14 @@ defineExpose({ startTour });
             <p class="ghost-copy">这一页还空着<br /><b>显影</b> 之后，收进第 1 页</p>
             <span class="ghost-hint">P. 01 · 会显示缩略样张</span>
           </div>
-          <div
+          <button
             v-for="(p, i) in developed"
             :key="p.key"
+            type="button"
             class="mini"
             :style="{ '--i': i }"
+            title="点开查看这一页，可移出单张照片"
+            @click="inspectPageKey = p.key"
           >
             <div class="mini-grid" :data-n="p.thumbs.length">
               <img v-for="(t, j) in p.thumbs" :key="j" :src="t" alt="" draggable="false" />
@@ -1021,13 +1078,46 @@ defineExpose({ startTour });
               <span>{{ pageLabel(p) }}</span>
               <b>{{ p.count }} 张</b>
             </div>
-          </div>
+          </button>
         </div>
         <button class="album-export" @click="emit('export')">
           <Icon name="export" :size="14" /> 导出精选集
         </button>
       </aside>
     </template>
+
+    <!-- 精选册整页查看与单张移出 -->
+    <Teleport to="body">
+      <div v-if="inspectPage" class="modal-mask" @mousedown.self="inspectPageKey = null">
+        <div class="modal sheet-modal" role="dialog" aria-modal="true" :aria-label="`精选册：${pageLabel(inspectPage)}`">
+          <header>
+            <span>精选册 · {{ pageLabel(inspectPage) }}</span>
+            <span class="chip">{{ inspectPage.items.length }} 张</span>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" aria-label="关闭" @click="inspectPageKey = null">
+              <Icon name="x" :size="14" />
+            </button>
+          </header>
+          <div class="body">
+            <p class="sheet-hint">移出只是把这张照片改回「待定」，不删原图，也可按 ⌘Z 撤销。</p>
+            <div class="sheet-grid">
+              <div v-for="m in inspectPage.items" :key="m.id" class="sheet-card">
+                <img :src="thumbUrl(m)" :alt="m.filename" loading="lazy" />
+                <div class="sheet-meta">
+                  <span class="sheet-name" :title="m.filename">{{ m.filename }}</span>
+                  <button
+                    type="button"
+                    class="negative sheet-rm"
+                    :disabled="busy"
+                    @click="removeFromAlbumPage(inspectPage, m)"
+                  >移出本页</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div v-if="tourOpen && tourRect" class="tour-layer">
@@ -2159,5 +2249,89 @@ defineExpose({ startTour });
   .strip-head { display: none; }
   .cc-num { font-size: 34px; }
   .album-export { margin: 0 var(--sp-10) var(--sp-10); }
+}
+.tl-import,
+.rail-import {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  padding: 0 var(--sp-8);
+  border: 0.5px solid var(--border-1);
+  border-radius: var(--r-pill);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.tl-import:hover,
+.rail-import:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.mini {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.mini:hover {
+  border-color: var(--accent);
+}
+.sheet-modal {
+  width: min(760px, 92vw);
+  max-height: 82vh;
+}
+.sheet-hint {
+  margin-bottom: var(--sp-12);
+  font-size: var(--fs-2);
+  color: var(--text-3);
+}
+.sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--sp-12);
+}
+.sheet-card {
+  display: flex;
+  flex-direction: column;
+  border: 0.5px solid var(--border-1);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.sheet-card img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  display: block;
+  background: var(--thumb-bg);
+}
+.sheet-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+}
+.sheet-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-1);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+.sheet-rm {
+  height: 24px;
+  padding: 0 var(--sp-8);
+  font-size: var(--fs-1);
+  flex-shrink: 0;
 }
 </style>

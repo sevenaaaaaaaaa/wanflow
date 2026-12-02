@@ -202,7 +202,7 @@ onUnmounted(() => unlisteners.forEach(u => u()));
 
         <div class="form-row">
           <button :disabled="!opts || previewing || running" @click="preview">
-            {{ previewing ? "计算中…" : "预览 (dry-run)" }}
+            {{ previewing ? "计算中…" : "先看导出清单" }}
           </button>
           <button
             class="primary"

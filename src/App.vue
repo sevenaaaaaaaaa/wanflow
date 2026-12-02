@@ -886,6 +886,7 @@ function topbarLeave() {
       @changed="onDeveloped"
       @toast="showToast"
       @grid="setView('grid')"
+      @import="showImport = true"
       @export="showExport = true"
       @continue="continueReview"
     />
