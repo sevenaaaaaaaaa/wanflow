@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
+import { open } from "@tauri-apps/plugin-dialog";
 import Icon from "./Icon.vue";
-import { api, fmtTime, thumbUrl, type AlbumItem, type AiStatus, type ScoredMedia } from "../api";
+import {
+  api,
+  fmtBytes,
+  fmtTime,
+  thumbUrl,
+  type AlbumItem,
+  type AiStatus,
+  type QualityModelStatus,
+  type ScoredMedia,
+} from "../api";
 import { errText } from "../errors";
 import { askConfirm } from "../confirm";
 
@@ -20,6 +30,8 @@ function toSelection(items: { id: number }[]) {
 }
 
 const status = ref<AiStatus | null>(null);
+const qModel = ref<QualityModelStatus | null>(null);
+const qBusy = ref(false);
 const busy = ref(false);
 const progressMsg = ref("");
 // 搜索结果以前只能看缩略图，点不开也认不出是哪张
@@ -35,6 +47,9 @@ onMounted(async () => {
       }),
       listen("clip://done", () => onClipDone()),
       listen<string>("clip://error", (e) => onClipError(e.payload)),
+      listen<string>("quality://progress", (e) => {
+        progressMsg.value = e.payload;
+      }),
     ]);
   } catch {
     // 浏览器预览无事件总线，静默降级
@@ -79,9 +94,51 @@ const openAlbum = ref<{ album: AlbumItem; name: string; items: ScoredMedia[] } |
 
 async function refreshStatus() {
   status.value = await api.clipStatus();
+  try {
+    qModel.value = await api.qualityModelStatus();
+  } catch {
+    qModel.value = null;
+  }
   if (tab.value === "albums") await refreshAlbums();
 }
 onMounted(refreshStatus);
+
+async function downloadQualityModel() {
+  qBusy.value = true;
+  error.value = "";
+  progressMsg.value = "准备下载美学质量模型…";
+  try {
+    qModel.value = await api.qualityModelDownload();
+    progressMsg.value = "本地 ONNX 美学模型已就绪，点顶栏「质量分析」即可融合重评";
+  } catch (e) {
+    error.value = errText(e);
+    progressMsg.value = "";
+  } finally {
+    qBusy.value = false;
+  }
+}
+
+async function importQualityModel() {
+  const picked = await open({
+    title: "选择本地 ONNX 质量模型（NIMA / MUSIQ 等）",
+    filters: [{ name: "ONNX 模型", extensions: ["onnx"] }],
+    multiple: false,
+    directory: false,
+  });
+  if (!picked) return;
+  qBusy.value = true;
+  error.value = "";
+  progressMsg.value = "正在校验并导入本地 ONNX 质量模型…";
+  try {
+    qModel.value = await api.qualityModelImport(String(picked));
+    progressMsg.value = "本地 ONNX 质量模型已导入，点顶栏「质量分析」即可融合重评";
+  } catch (e) {
+    error.value = errText(e);
+    progressMsg.value = "";
+  } finally {
+    qBusy.value = false;
+  }
+}
 
 async function refreshAlbums() {
   albums.value = await api.listAlbums();
@@ -218,6 +275,9 @@ async function removeAlbum(id: number) {
       <header>
         <Icon name="sparkle" :size="13" /> 智能精选
         <span class="chip">{{ status?.embCount ?? 0 }}/{{ status?.imageCount ?? 0 }} 已索引</span>
+        <span class="chip" :title="qModel?.modelPath || qModel?.modelName">
+          画质：{{ qModel?.ready ? "本地 ONNX" : "纯 CV" }}
+        </span>
         <span class="chip" :title="status?.ollamaModels.join('、')">
           Ollama {{ status?.ollamaReady ? "已检测到" : "未安装（可选）" }}
         </span>
@@ -238,6 +298,21 @@ async function removeAlbum(id: number) {
           </button>
           <button v-else class="primary" :disabled="busy" @click="buildIndex">
             建立语义索引
+          </button>
+        </div>
+        <!-- 本地 ONNX 画质模型状态 -->
+        <div class="ai-ready" v-if="qModel">
+          <p v-if="!qModel.ready">
+            画质评分当前为纯 CV；可选接入轻量本地 ONNX 美学模型（约 13 MB，全离线融合评分）。
+          </p>
+          <p v-else>
+            本地 ONNX 画质模型已就绪（{{ qModel.modelName }} · {{ fmtBytes(qModel.fileBytes) }}），点「质量分析」自动融合重评。
+          </p>
+          <button v-if="!qModel.ready" :disabled="qBusy || busy" @click="downloadQualityModel">
+            {{ qBusy ? "下载中…" : "下载美学模型" }}
+          </button>
+          <button :disabled="qBusy || busy" @click="importQualityModel">
+            {{ qModel.ready ? "更换 .onnx…" : "导入本地 .onnx…" }}
           </button>
         </div>
         <p v-if="progressMsg" class="ai-progress"><Icon name="time" :size="12" /> {{ progressMsg }}</p>

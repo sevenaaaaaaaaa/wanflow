@@ -8,6 +8,7 @@ mod family;
 mod chat;
 pub mod phash;
 mod quality;
+pub mod quality_onnx;
 pub mod scene;
 pub mod scanner;
 mod smart;
@@ -91,6 +92,9 @@ pub fn run() {
             commands::dup_members,
             commands::burst_members,
             commands::analyze_all,
+            commands::quality_model_status,
+            commands::quality_model_download,
+            commands::quality_model_import,
             commands::get_suggestions,
             commands::resolve_suggestions,
             family::family_index_all,

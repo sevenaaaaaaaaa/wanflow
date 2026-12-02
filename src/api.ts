@@ -135,6 +135,14 @@ export interface AiStatus {
   ollamaModels: string[];
 }
 
+export interface QualityModelStatus {
+  ready: boolean;
+  mode: "onnx" | "cv";
+  modelName: string;
+  modelPath: string;
+  fileBytes: number;
+}
+
 export interface ScoredMedia {
   score: number;
   id: number;
@@ -430,6 +438,9 @@ export const api = {
   dupMembers: (group: number) => invoke<MediaItem[]>("dup_members", { group }),
   burstMembers: (group: number) => invoke<MediaItem[]>("burst_members", { group }),
   analyzeAll: () => invoke<void>("analyze_all"),
+  qualityModelStatus: () => invoke<QualityModelStatus>("quality_model_status"),
+  qualityModelDownload: () => invoke<QualityModelStatus>("quality_model_download"),
+  qualityModelImport: (path: string) => invoke<QualityModelStatus>("quality_model_import", { path }),
   getSuggestions: () => invoke<SuggestionItem[]>("get_suggestions"),
   clipStatus: () => invoke<AiStatus>("clip_status"),
   clipDownload: () => invoke<void>("clip_download"),

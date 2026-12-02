@@ -443,6 +443,13 @@ export function installDevMock(): void {
     return (remove ? "取消标签" : "打标签") + `「${clean}」${changed} 张`;
   };
   api.clipStatus = async () => ({ modelsReady: false, embCount: 0, imageCount: 0, ollamaReady: false, ollamaModels: [] });
+  api.qualityModelStatus = async () => ({
+    ready: false,
+    mode: "cv",
+    modelName: "纯 CV 启发式（清晰度/曝光/对比/色彩）",
+    modelPath: "",
+    fileBytes: 0,
+  });
   api.rebuildScenes = async () => {
     assignSceneGroups();
     return {

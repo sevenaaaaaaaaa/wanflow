@@ -1548,6 +1548,37 @@ pub fn wanpack_last_swap(state: State<'_, AppState>) -> Option<crate::wanpack::S
 }
 
 #[tauri::command]
+pub fn quality_model_status() -> crate::quality_onnx::QualityModelStatus {
+    crate::quality_onnx::status()
+}
+
+#[tauri::command]
+pub async fn quality_model_download(
+    app: AppHandle,
+) -> Result<crate::quality_onnx::QualityModelStatus, String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let progress = |msg: &str| {
+            let _ = app2.emit("quality://progress", msg.to_string());
+        };
+        crate::quality_onnx::ensure_model(&progress)
+    })
+    .await
+    .map_err(|e| format!("模型下载任务异常：{e}"))?
+}
+
+#[tauri::command]
+pub async fn quality_model_import(
+    path: String,
+) -> Result<crate::quality_onnx::QualityModelStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::quality_onnx::import_local_model(Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("模型导入任务异常：{e}"))?
+}
+
+#[tauri::command]
 pub fn restart_app(app: AppHandle) {
     app.restart();
 }

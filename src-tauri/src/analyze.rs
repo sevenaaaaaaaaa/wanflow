@@ -3,6 +3,7 @@
 
 use crate::db::{self, EFF_DECISION, EFF_TIME};
 use crate::quality;
+use crate::quality_onnx;
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -15,23 +16,30 @@ pub struct AnalyzeSummary {
     pub stopped: bool,
 }
 
-/// 评分：只处理新增/重扫过的图片（scored_at < scanned_at）
+/// 评分：处理新增/重扫过的图片，或在接入/切换 ONNX 质量模型后自动重评。
 fn score_pass(
     conn: &mut Connection,
     progress: &dyn Fn(usize, usize, &str),
     should_stop: &dyn Fn() -> bool,
 ) -> Result<(usize, bool), String> {
+    let onnx = quality_onnx::try_shared();
+    let active_model = if onnx.is_some() {
+        quality_onnx::MODEL_ID_ONNX
+    } else {
+        quality_onnx::MODEL_ID_CV
+    };
     let rows: Vec<(i64, String)> = {
         let mut stmt = conn
             .prepare(
                 "SELECT id, thumb FROM media
                  WHERE kind = 'image' AND thumb IS NOT NULL
-                   AND (scored_at IS NULL OR scored_at < scanned_at)
+                   AND (scored_at IS NULL OR scored_at < scanned_at
+                        OR quality_model IS NULL OR quality_model != ?1)
                  ORDER BY id",
             )
             .map_err(|e| e.to_string())?;
         let mapped = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([active_model], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?;
         mapped.flatten().collect()
     };
@@ -44,17 +52,26 @@ fn score_pass(
                 let mut stmt = tx
                     .prepare(
                         "UPDATE media SET sharpness=?1, exposure=?2, contrast=?3, colorfulness=?4,
-                         brightness=?5, quality=?6, scored_at=?7 WHERE id=?8",
+                         brightness=?5, quality=?6, aesthetic=?7, quality_model=?8, scored_at=?9 WHERE id=?10",
                     )
                     .map_err(|e| e.to_string())?;
                 for (id, thumb) in chunk {
-                    let m = match image::ImageReader::open(Path::new(thumb))
+                    let img = match image::ImageReader::open(Path::new(thumb))
                         .ok()
                         .and_then(|r| r.decode().ok())
-                        .map(|img| quality::analyze(&img))
                     {
-                        Some(m) => m,
+                        Some(img) => img,
                         None => continue, // 缩略图损坏：跳过，下次再算
+                    };
+                    let m = quality::analyze(&img);
+                    let aesthetic = onnx.as_ref().and_then(|s| {
+                        s.lock().ok().and_then(|mut q| q.score_image(&img).ok())
+                    });
+                    let final_quality = quality_onnx::fuse_quality(m.quality, aesthetic);
+                    let used_model = if aesthetic.is_some() {
+                        quality_onnx::MODEL_ID_ONNX
+                    } else {
+                        quality_onnx::MODEL_ID_CV
                     };
                     stmt.execute(rusqlite::params![
                         m.sharpness,
@@ -62,7 +79,9 @@ fn score_pass(
                         m.contrast,
                         m.colorfulness,
                         m.brightness,
-                        m.quality,
+                        final_quality,
+                        aesthetic,
+                        used_model,
                         db::now_secs(),
                         id
                     ])

@@ -175,6 +175,8 @@ fn ensure_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
         ("emb", "ALTER TABLE media ADD COLUMN emb BLOB"),
         ("emb_model", "ALTER TABLE media ADD COLUMN emb_model TEXT"),
         ("scene_group", "ALTER TABLE media ADD COLUMN scene_group INTEGER"),
+        ("aesthetic", "ALTER TABLE media ADD COLUMN aesthetic REAL"),
+        ("quality_model", "ALTER TABLE media ADD COLUMN quality_model TEXT"),
     ];
     for (name, sql) in alters {
         if !cols.contains(*name) {
