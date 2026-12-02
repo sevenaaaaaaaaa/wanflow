@@ -222,6 +222,7 @@ for (const plan of PLANS) {
       burstGroup: burst,
       burstBest: burst !== null && burstLeft === 0 ? 1 : null,
       sceneGroup: null,
+      tags: [],
     });
   }
 }
@@ -332,7 +333,11 @@ export function installDevMock(): void {
       return (a.id - b.id) * dir;
     });
     const offset = q.offset ?? 0;
-    return { items: out.slice(offset, offset + (q.limit ?? 200)), total: out.length };
+    const page = out.slice(offset, offset + (q.limit ?? 200)).map((m) => ({
+      ...m,
+      tags: tagNames.filter((name) => tagMembers.get(name)?.has(m.id)),
+    }));
+    return { items: page, total: out.length };
   };
   api.stats = async () => stats();
   api.getScanStatus = async () => ({ running: false, phase: "", done: 0, total: 0, current: "" });
@@ -400,9 +405,12 @@ export function installDevMock(): void {
     for (const id of ids) if (set.delete(id)) removed += 1;
     return removed;
   };
-  // 标签：演示库里预置两个，打/取消都即时生效，方便试批量属性
+  // 标签：演示库里预置两个并给几张图贴上，打/取消都即时生效，方便试缩略图 chip 与筛选条
   const tagNames: string[] = ["春天", "周岁"];
-  const tagMembers = new Map<string, Set<number>>();
+  const tagMembers = new Map<string, Set<number>>([
+    ["春天", new Set(items.filter((m) => m.id % 9 === 0).map((m) => m.id))],
+    ["周岁", new Set(items.filter((m) => m.id % 13 === 0).map((m) => m.id))],
+  ]);
   const tagIdIndex = (id: number) => id - 1;
   api.listTags = async () =>
     tagNames.map((name, i) => ({ id: i + 1, name, count: tagMembers.get(name)?.size ?? 0 }));

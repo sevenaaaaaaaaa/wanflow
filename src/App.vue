@@ -148,6 +148,10 @@ async function refresh() {
     total.value = r.total;
     stats.value = await api.stats();
     tags.value = await api.listTags();
+    if (tagFilter.value) {
+      const updated = tags.value.find((t) => t.id === tagFilter.value?.id) ?? null;
+      tagFilter.value = updated;
+    }
     refreshSuggestionCount();
     loadError.value = "";
   } catch (e) {
@@ -255,6 +259,14 @@ function setTagFilter(t: TagItem | null) {
   tagFilter.value = t;
   selection.value = new Set();
   refresh();
+}
+
+const activeTags = computed(() => tags.value.filter((t) => t.count > 0));
+
+function filterByTagName(name: string) {
+  const found = tags.value.find((t) => t.name === name);
+  if (!found) return;
+  setTagFilter(tagFilter.value?.id === found.id ? null : found);
 }
 
 async function decide(decision: "keep" | "reject" | "pending" | null, stars?: number) {
@@ -764,6 +776,33 @@ function topbarLeave() {
       <button class="ghost" @click="refresh()">重试</button>
     </div>
 
+    <!-- 网格视图常驻筛选条（标签等） -->
+    <div
+      class="subbar"
+      v-if="hasLibrary && view === 'grid' && (activeTags.length > 0 || tagFilter)"
+      role="region"
+      aria-label="标签筛选"
+    >
+      <span class="subbar-label"><Icon name="tag" :size="12" /> 标签</span>
+      <button
+        type="button"
+        class="subchip"
+        :class="{ on: !tagFilter }"
+        @click="setTagFilter(null)"
+      >全部</button>
+      <button
+        v-for="t in activeTags"
+        :key="t.id"
+        type="button"
+        class="subchip"
+        :class="{ on: tagFilter?.id === t.id }"
+        @click="setTagFilter(tagFilter?.id === t.id ? null : t)"
+      >
+        <span>#{{ t.name }}</span>
+        <em>{{ t.count }}</em>
+      </button>
+    </div>
+
     <!-- 主区域 -->
     <EmptyState v-if="!hasLibrary && !scan.running" @pick="pickAndScan" @check-update="checkForUpdates" @restore="showWanpack = 'restore'" />
     <Storyline
@@ -790,6 +829,7 @@ function topbarLeave() {
       @star="star"
       @dup="(g: number) => (dupGroup = g)"
       @arena="(g: number) => (arenaGroup = g)"
+      @filter-tag="filterByTagName"
       @reset-filters="resetFilters"
     />
 

@@ -21,6 +21,8 @@ const emit = defineEmits<{
   star: [ids: number[], stars: number];
   /** replace = 用这一段替换选区（往回缩也能减）；add = 并入现有选区 */
   range: [ids: number[], mode: "replace" | "add"];
+  /** 点击缩略图上的标签 chip 直接按该标签筛选 */
+  filterTag: [name: string];
   /** 空结果时给用户一条出路：清掉筛选/标签/只看重复 */
   resetFilters: [];
 }>();
@@ -245,10 +247,28 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
           <span v-if="c.m.kind === 'video'" class="state">视频</span>
         </div>
 
-        <div class="meta">
-          <span v-if="c.m.burstBest === 1" class="tag best" title="AI 选的连拍最佳">最佳</span>
-          <span v-else-if="c.m.burstGroup !== null" class="tag" title="进擂台比一比" @click.stop="emit('arena', c.m.burstGroup!)">连拍</span>
-          <span v-if="c.m.dupGroup !== null" class="tag" title="查看重复组" @click.stop="emit('dup', c.m.dupGroup!)">重复</span>
+        <div class="cell-bl">
+          <div class="meta">
+            <span v-if="c.m.burstBest === 1" class="tag best" title="AI 选的连拍最佳">最佳</span>
+            <span v-else-if="c.m.burstGroup !== null" class="tag" title="进擂台比一比" @click.stop="emit('arena', c.m.burstGroup!)">连拍</span>
+            <span v-if="c.m.dupGroup !== null" class="tag" title="查看重复组" @click.stop="emit('dup', c.m.dupGroup!)">重复</span>
+          </div>
+          <div v-if="c.m.tags && c.m.tags.length > 0" class="cell-tags">
+            <button
+              v-for="t in c.m.tags.slice(0, 2)"
+              :key="t"
+              type="button"
+              class="cell-tag"
+              tabindex="-1"
+              :title="`按标签「${t}」筛选`"
+              @click.stop="emit('filterTag', t)"
+            >#{{ t }}</button>
+            <span
+              v-if="c.m.tags.length > 2"
+              class="cell-tag more"
+              :title="c.m.tags.slice(2).join('、')"
+            >+{{ c.m.tags.length - 2 }}</span>
+          </div>
         </div>
 
         <span v-if="c.m.quality !== null" class="score" :class="scoreClass(c.m.quality)">{{ Math.round(c.m.quality) }}</span>

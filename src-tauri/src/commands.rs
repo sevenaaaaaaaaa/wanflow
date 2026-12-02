@@ -586,6 +586,9 @@ pub struct MediaItem {
     pub burst_best: Option<i64>,
     /// 场景键（= 场景首张 media id）；未建索引时为 None
     pub scene_group: Option<i64>,
+    /// 当前生效的标签名列表（按名称排序）
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -651,15 +654,47 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
          LIMIT ?1 OFFSET ?2"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let items = stmt
+    let mut items: Vec<MediaItem> = stmt
         .query_map(
             rusqlite::params![query.limit.unwrap_or(200), query.offset.unwrap_or(0)],
             map_media_item,
         )?
         .flatten()
         .collect();
+    attach_tags(conn, &mut items)?;
 
     Ok(ListResult { items, total })
+}
+
+/// 批量回填当前页照片的标签名列表，不动 MEDIA_COLS 列序，避免影响按列下标读的查询。
+fn attach_tags(conn: &Connection, items: &mut [MediaItem]) -> rusqlite::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let id_list = items
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT tm.media_id, t.name
+         FROM tag_members tm
+         JOIN tags t ON t.id = tm.tag_id
+         WHERE tm.media_id IN ({id_list})
+         ORDER BY t.name COLLATE NOCASE"
+    );
+    let mut by_media: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows.flatten() {
+        by_media.entry(row.0).or_default().push(row.1);
+    }
+    for it in items {
+        if let Some(names) = by_media.remove(&it.id) {
+            it.tags = names;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -713,6 +748,7 @@ pub(crate) fn map_media_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaIte
         burst_group: r.get(18)?,
         burst_best: r.get(19)?,
         scene_group: r.get(20)?,
+        tags: Vec::new(),
     })
 }
 
@@ -1628,5 +1664,52 @@ mod guard_tests {
         let p = std::panic::catch_unwind(|| panic!("字符串载荷 {}", 42)).unwrap_err();
         let t = panic_text(p);
         assert!(t.contains("字符串载荷 42"), "实际：{t}");
+    }
+
+    #[test]
+    fn list_media_attaches_tags_and_respects_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = seed_conn(&dir);
+        let id: i64 = conn
+            .query_row("SELECT MIN(id) FROM media", [], |r| r.get(0))
+            .unwrap();
+        crate::tags::assign_tags_conn(&mut conn, &[id], "春天", false).unwrap();
+        crate::tags::assign_tags_conn(&mut conn, &[id], "公园", false).unwrap();
+
+        let res = list_media_conn(
+            &conn,
+            &ListQuery {
+                decision: None,
+                sort: None,
+                dir: None,
+                dup_only: None,
+                tag_id: None,
+                offset: None,
+                limit: Some(50),
+            },
+        )
+        .unwrap();
+        let target = res.items.iter().find(|it| it.id == id).expect("应能查到目标照片");
+        assert_eq!(target.tags.len(), 2);
+        assert!(target.tags.contains(&"春天".to_string()));
+        assert!(target.tags.contains(&"公园".to_string()));
+
+        // 撤销最后一次打标签后，列表里的 tags 同步少一个
+        undo_last_conn(&conn).unwrap();
+        let res2 = list_media_conn(
+            &conn,
+            &ListQuery {
+                decision: None,
+                sort: None,
+                dir: None,
+                dup_only: None,
+                tag_id: None,
+                offset: None,
+                limit: Some(50),
+            },
+        )
+        .unwrap();
+        let target2 = res2.items.iter().find(|it| it.id == id).unwrap();
+        assert_eq!(target2.tags, vec!["春天".to_string()]);
     }
 }

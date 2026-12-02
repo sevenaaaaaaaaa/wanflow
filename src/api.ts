@@ -24,6 +24,8 @@ export interface MediaItem {
   burstBest: number | null;
   /** 场景键（场景首张照片的 id）；还没建场景索引时为 null */
   sceneGroup: number | null;
+  /** 当前生效的标签名列表 */
+  tags?: string[];
 }
 
 export interface ListResult {
@@ -157,6 +159,8 @@ export interface ScoredMedia {
   burstBest: number | null;
   /** 场景键（场景首张照片的 id）；还没建场景索引时为 null */
   sceneGroup: number | null;
+  /** 当前生效的标签名列表 */
+  tags?: string[];
 }
 
 export interface SmartSelectResult {
