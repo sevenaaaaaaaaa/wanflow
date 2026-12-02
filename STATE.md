@@ -3,7 +3,7 @@
 > 规则：只写"现在的真实情况"，不写历史。历史进 `HANDOFF.md`。
 > 每次收工前更新三处：版本、进行中、下一步。旧内容删掉，不要堆积。
 
-**最后更新**：2026-11-23 · 更新人：DSH / lead · 设备：开发机（macOS）
+**最后更新**：2026-12-02 · 更新人：Antigravity · 设备：开发机（macOS）
 
 ## 一句话现状
 
@@ -54,8 +54,7 @@
 2. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
 3. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
 4. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
-5. **补 lint/format**：`npm i -D eslint prettier` + `rustfmt.toml`，让改动有自动检查。
-6. **从蓝图 v0.3 里挑一项**：加密库 / `.wanpack` 打包 / 批量处理，建议先做「批量处理」（不涉及加密与协同，风险最低、用户感知最强）。
+5. **从蓝图 v0.3 里挑一项**：加密库 / `.wanpack` 打包二期（`--with-media`） / 批量处理（标签 v1.1 / 批量移除出册），建议先做「批量处理」（不涉及加密与协同，风险最低、用户感知最强）。
 
 ## 阻塞 / 需要人决定
 
@@ -72,11 +71,13 @@
 - `src-tauri/target/` 已 15G（编译产物），**永远不要提交、不要打包、不要 `du` 全盘扫**（会很慢）。
 - 改 Rust 必须 `npm run tauri dev`，只 `npm run dev` 看不到 Rust 侧改动。
 - 原图非破坏：任何「整理」类改动都要先 dry-run 预览，且不得写源文件。导出目录**不能**放在来源目录里（`export.rs` 会拒绝）。
-- 前端没有 `vue-tsc`，`tsc --noEmit` 会报 `Cannot find module './App.vue'`（缺 shim，属既有问题，不是新改动引入）；类型检查目前只有构建期 esbuild 剥离。
+- 前端已接入 `vue-tsc` + `eslint` + `prettier`（`npm run typecheck` / `npm run lint` 已进 CI），Rust 侧已加 `src-tauri/rustfmt.toml`；为避免大规模无意义 diff，存量文件未做全量重排，改哪文件对哪文件执行格式化即可。
 
 ## 最近三次变更
 
 | 日期 | 做了什么 | 回滚方式 |
+|---|---|---|
+| 2026-12-02 | `chore`: 补齐 `vue-tsc` + ESLint + Prettier + `rustfmt.toml` 工程护栏并接入 CI；顺手修掉 `vue-tsc` 抓出的两处静默真 bug（`SuggestionsPanel` Map `v-for` 错位、`App.vue` `topbarBusy` 漏 `.value`） | `git revert <sha>` |
 |---|---|---|
 | 2026-11-09 | `feat`: 标签 v1（批量打标 + 按标签筛选 + 可撤销）— 见提交 | `git revert <sha>`（标签表只新增，回退后库里数据仍在，不影响原图） |
 | 2026-11-09 | `feat`: 选中照片可加入已有精选集（批量入册；`add_to_album` / `remove_from_album` + AlbumModal，3 个单测）— b9b9653 | `git revert b9b9653` |

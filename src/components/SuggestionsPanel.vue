@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import Icon from "./Icon.vue";
 import { api, thumbUrl, type SuggestionItem, type SuggestionRule } from "../api";
 
@@ -27,11 +27,13 @@ function ruleMeta(rule: SuggestionRule) {
 }
 
 function toggle(id: number) {
-  checked.value.has(id) ? checked.value.delete(id) : checked.value.add(id);
+  if (checked.value.has(id)) checked.value.delete(id);
+  else checked.value.add(id);
 }
 function checkRule(rule: SuggestionRule, on: boolean) {
   for (const it of byRule.value.get(rule) ?? []) {
-    on ? checked.value.add(it.id) : checked.value.delete(it.id);
+    if (on) checked.value.add(it.id);
+    else checked.value.delete(it.id);
   }
 }
 
@@ -59,7 +61,7 @@ async function resolve(apply: boolean) {
       <p class="hint" style="padding: 0 var(--sp-4) var(--sp-8)">
         AI 只提建议不删除：应用后才会进入"淘汰"，全部可在历史里一键撤销。
       </p>
-      <div v-for="(list, rule) in byRule" :key="rule" class="rule-block">
+      <div v-for="[rule, list] in byRule" :key="rule" class="rule-block">
         <div class="rule-head">
           <Icon :name="ruleMeta(rule).icon" :size="14" />
           <b>{{ ruleMeta(rule).title }}</b>

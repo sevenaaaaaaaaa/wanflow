@@ -948,3 +948,35 @@ sqlite3 ~/Library/Caches/com.wanflow.app/wanflow.db \
 - 已提交：`bb68d39`（代码）+ `de6f090`（收工记录）+ `461fbf1`（版本抬到 0.2.8）。dmg 已出：`src-tauri/target/release/bundle/dmg/WanFlow_0.2.8_aarch64.dmg`，18,001,545 B（17.17 MiB），sha256 `bff1fc0f0dbf916076a7ca3f…`；未签名/未公证，与 0.2.3 那轮一致。标签 `v0.2.8` 已打（annotated，指向 `ee3ee70`，**本地未推送**）；`/Applications/WanFlow.app` 已换成 0.2.8（旧版备份 `/tmp/WanFlow.app.bak-20261123-224800`）。
 
 **回滚**：`git checkout -- src-tauri/src/commands.rs src-tauri/src/lib.rs src/App.vue src/api.ts src/components/HistoryDrawer.vue src/components/PhotoGrid.vue src/components/SmartPanel.vue src/styles.css`（纯代码改动，无库结构变更）。
+
+
+## 2026-12-02 · Antigravity · 开发机（macOS）—— 工程基建（vue-tsc / ESLint / Prettier / rustfmt）
+
+**做到哪**：补齐前端类型检查与代码检查、格式化配置与 Rust `rustfmt.toml`，并把 `typecheck` + `lint` 接入 CI；零全量重排噪音。
+
+**新增 / 改动**
+- 开发依赖（`package.json` + `package-lock.json`，npm 安装）：`vue-tsc`、`eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-vue`、`eslint-config-prettier`、`globals`、`prettier`。
+- 配置文件：新增 `eslint.config.js`（flat config，Vue 3 essential + typescript-eslint + prettier 消冲突）、`.prettierrc`、`.prettierignore`、`src-tauri/rustfmt.toml`（仅使用稳定版选项）。
+- 脚本（`package.json`）：`typecheck`、`lint`、`format`、`format:check`、`fmt:rust`、`fmt:rust:check`。
+- CI（`.github/workflows/ci.yml`）：原「类型检查 + 构建」拆分并真正执行 `npm run typecheck`、`npm run lint`、`npm run build`。
+- **`vue-tsc` 首跑抓出并顺手修复的两处真 bug + 1 处缺字段**：
+  - `src/components/SuggestionsPanel.vue:62`：`byRule` 为 `Map`，原 `v-for="(list, rule) in byRule"` 在 Vue 3 中解出 `(entryTuple, index)`，导致分组标题与列表项渲染错位，改为 `v-for="[rule, list] in byRule"`。
+  - `src/App.vue:643`：`topbarBusy` 误写 `scan.running || analyze.running`（Ref 漏 `.value`，恒为 `undefined`），改为 `scan.value.running || analyze.value.running`。
+  - `src/App.vue:51`：`ScanDone` 补齐 `cancelled?: boolean`。
+- **ESLint 最小清理（零行为变化）**：清除死变量/未用导入（`FamilyPanel.vue` `summary`、`ImportModal.vue` `savingPass`、`SuggestionsPanel.vue` `onMounted`），去掉 `FamilyPanel.vue` 多余 `as any`，4 处三元语句改为 `if/else`（`App.vue`、`DupPanel.vue`、`SuggestionsPanel.vue`）。
+
+**验证方式**
+```bash
+npm run typecheck                                        # 0 errors
+npm run lint                                             # 0 errors, 0 warnings
+npx prettier --check eslint.config.js .prettierrc        # passed
+npm run build                                            # ✓ built in 828ms
+cd src-tauri && cargo test                               # 88 passed; 0 failed; 2 ignored
+git diff --name-only | grep '\.vue$' | xargs grep -nE '#[0-9a-fA-F]{3,8}\b|\brgba?\(' || echo "✓ 本次改动无硬编码颜色"
+```
+
+**别踩**
+- 存量前端与 Rust 文件未做一次性全量格式化，避免污染 `git blame`；不要直接把 `format:check` / `fmt:rust:check` 设为全仓阻断，改哪个文件格式化哪个文件即可。
+- `AGENTS.md` / `STATE.md` / `HANDOFF.md` 等手工排版的 Markdown 已在 `.prettierignore` 中排除（`*.md`）。
+
+**回滚**：`git revert <sha>`（纯开发工具链配置与 5 处前端最小修复，不动数据库、不碰原图）。

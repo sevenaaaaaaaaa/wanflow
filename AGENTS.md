@@ -23,7 +23,8 @@
 | 前端构建 | `npm run build` |
 | 打包安装包 | `npm run tauri build` |
 | 测试 | **无**（没有 test 脚本，也没有测试目录 —— 这是当前最大缺口） |
-| 格式化 / Lint | **无**（未配 eslint/prettier/rustfmt 脚本） |
+| 类型检查 | `npm run typecheck`（`vue-tsc --noEmit`） |
+| 格式化 / Lint | `npm run lint`（ESLint）、`npm run format` / `format:check`（Prettier）、`npm run fmt:rust` / `fmt:rust:check`（`src-tauri/rustfmt.toml`） |
 
 **以上命令以本表为准。** 表里没有的，先问，不要自己发明（尤其不要 `pnpm install`，装出来的 electron/tauri 依赖版本可能对不上）。
 

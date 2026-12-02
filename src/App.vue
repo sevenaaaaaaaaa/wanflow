@@ -57,6 +57,7 @@ interface ScanDone {
   images: number;
   videos: number;
   dup_groups: number | null;
+  cancelled?: boolean;
 }
 interface AnalyzeDone {
   scored: number;
@@ -456,7 +457,8 @@ function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
     if (typing) return;
     e.preventDefault();
-    e.shiftKey ? redo() : undo();
+    if (e.shiftKey) redo();
+    else undo();
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !typing && lightboxIdx.value === null) {
@@ -640,7 +642,7 @@ const analyzePct = computed(() =>
 const topbarHovered = ref(true);
 let topbarTimer: number | null = null;
 let topbarTouched = false;
-const topbarBusy = computed(() => scan.running || analyze.running || progressPct.value > 0);
+const topbarBusy = computed(() => scan.value.running || analyze.value.running || progressPct.value > 0);
 const topbarShown = computed(() => topbarHovered.value || topbarBusy.value || view.value === "grid");
 function topbarEnter() {
   topbarTouched = true;

@@ -21,7 +21,6 @@ const davUrl = ref("");
 const davUser = ref("");
 const davPass = ref("");
 const davPath = ref("");
-const savingPass = ref(true);
 
 const KIND_LABEL: Record<string, string> = {
   folder: "本地文件夹",

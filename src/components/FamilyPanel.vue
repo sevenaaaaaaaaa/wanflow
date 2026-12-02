@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
-import { api, thumbUrl, type ClusterItem, type FamilyIndexSummary, type FamilyMember } from "../api";
+import { api, thumbUrl, type ClusterItem, type FamilyMember } from "../api";
 import { askConfirm } from "../confirm";
 import { errText } from "../errors";
 
@@ -15,7 +15,6 @@ const clusters = ref<ClusterItem[]>([]);
 const members = ref<FamilyMember[]>([]);
 const namingFor = ref<number | null>(null);
 const newName = ref("");
-const summary = ref<FamilyIndexSummary | null>(null);
 
 async function refresh() {
   clusters.value = await api.familyClusters();
@@ -23,7 +22,7 @@ async function refresh() {
 }
 onMounted(async () => {
   const s = await api.clipStatus();
-  ready.value = (s as any).modelsReady ?? false;
+  ready.value = s.modelsReady ?? false;
   // 只读一次已有结果，不在这里触发全库扫脸。
   // 以前打开面板就自动跑 familyIndexAll()，用户只是点错「家人」图标，整库 CPU 就被占满，
   // 而且没有取消按钮 —— 扫脸必须由用户明确点「扫描」开始。

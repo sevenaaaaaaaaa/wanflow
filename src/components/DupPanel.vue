@@ -15,7 +15,8 @@ onMounted(async () => {
 });
 
 function toggle(id: number) {
-  picked.value.has(id) ? picked.value.delete(id) : picked.value.add(id);
+  if (picked.value.has(id)) picked.value.delete(id);
+  else picked.value.add(id);
 }
 async function decide(d: "keep" | "reject" | "pending") {
   const ids = [...picked.value];
