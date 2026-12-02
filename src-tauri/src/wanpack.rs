@@ -14,9 +14,9 @@
 //! 传递依赖（jiff / wasm-bindgen 一族）。store-only 的 ZIP 写读各一百多行，
 //! 换来依赖零变动，且产物仍可被系统 unzip 打开，方便排查。
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::io;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
@@ -103,6 +103,17 @@ pub struct PackStats {
     pub faces: i64,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackMediaEntry {
+    pub media_id: i64,
+    /// 包内相对路径，如 media/12/IMG_001.jpg
+    pub zip_path: String,
+    pub orig_path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
@@ -113,17 +124,19 @@ pub struct Manifest {
     pub stats: PackStats,
     pub sources: Vec<PackSource>,
     pub files: Vec<PackFile>,
+    #[serde(default)]
+    pub includes_media: bool,
+    #[serde(default)]
+    pub media_bytes: u64,
+    #[serde(default)]
+    pub media_entries: Vec<PackMediaEntry>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PackOptions {
     pub overwrite: bool,
-}
-
-impl Default for PackOptions {
-    fn default() -> Self {
-        Self { overwrite: false }
-    }
+    /// 二期：同时把库里引用的本地原片按流式方式打进 .wanpack
+    pub with_media: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -135,6 +148,13 @@ pub struct PackPlan {
     pub sources: Vec<PackSource>,
     /// 非空表示这次打包不能做，逐条是原因
     pub blocked: Vec<String>,
+    pub with_media: bool,
+    /// 实际存在于磁盘、将被打包的原片数量
+    pub media_count: usize,
+    /// 预计打包的原片总字节数
+    pub media_bytes: u64,
+    /// 数据库有记录但本机已找不到文件的条数（打包时会跳过并记入结果）
+    pub missing_media: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -145,6 +165,10 @@ pub struct PackOutcome {
     pub db_bytes: u64,
     pub stats: PackStats,
     pub sha256: String,
+    pub with_media: bool,
+    pub media_packed: usize,
+    pub media_bytes: u64,
+    pub media_skipped: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -156,6 +180,11 @@ pub struct RestoreOutcome {
     pub sources_rewritten: usize,
     /// 没有命中任何映射的媒体条数（源可能已不在本机）
     pub media_unmapped: usize,
+    /// 二期：从带原片包中解包出的原片数量（dry_run 下为预计解包数）
+    pub media_extracted: usize,
+    /// 二期：解包出的原片总字节数
+    pub media_extract_bytes: u64,
+    pub dry_run: bool,
 }
 
 /// 一条路径映射：恢复时把 from 前缀换成 to（按目录边界匹配）
@@ -236,12 +265,23 @@ pub fn dest_inside_sources(dest: &Path, sources: &[PackSource]) -> Option<String
 
 // ── 打包 ────────────────────────────────────────────────────
 
-/// 只读预览：这不写任何文件
+/// 只读预览（默认 metadata-only）
 pub fn plan(db_path: &Path, dest: &Path) -> Result<PackPlan> {
+    plan_with_options(db_path, dest, false)
+}
+
+/// 只读预览：支持估算 --with-media 的文件数、总字节数与离线缺失数
+pub fn plan_with_options(db_path: &Path, dest: &Path, with_media: bool) -> Result<PackPlan> {
     let conn = open_readonly(db_path)?;
     let stats = read_stats(&conn)?;
     let sources = read_sources(&conn)?;
     let db_bytes = fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+
+    let (media_count, media_bytes, missing_media) = if with_media {
+        scan_media_for_pack(&conn)?
+    } else {
+        (0, 0, 0)
+    };
 
     let mut blocked = Vec::new();
     if let Some(hit) = dest_inside_sources(dest, &sources) {
@@ -258,6 +298,11 @@ pub fn plan(db_path: &Path, dest: &Path) -> Result<PackPlan> {
     if dest.extension().and_then(|e| e.to_str()) != Some("wanpack") {
         blocked.push("扩展名建议用 .wanpack".to_string());
     }
+    // 32-bit ZIP 容器单包上限 4 GiB（留出目录头余量）
+    const MAX_ZIP32_BYTES: u64 = 0xF800_0000;
+    if with_media && db_bytes.saturating_add(media_bytes) > MAX_ZIP32_BYTES {
+        blocked.push("含原片总大小超过单包 3.8 GiB 上限，建议只打整库元数据，原片用硬盘直拷".to_string());
+    }
 
     Ok(PackPlan {
         dest: dest.to_path_buf(),
@@ -265,7 +310,54 @@ pub fn plan(db_path: &Path, dest: &Path) -> Result<PackPlan> {
         stats,
         sources,
         blocked,
+        with_media,
+        media_count,
+        media_bytes,
+        missing_media,
     })
+}
+
+fn scan_media_for_pack(conn: &Connection) -> Result<(usize, u64, usize)> {
+    let mut stmt = conn.prepare("SELECT id, path, filename FROM media ORDER BY id")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    let mut missing = 0usize;
+    for row in rows.flatten() {
+        match fs::metadata(&row.1) {
+            Ok(meta) if meta.is_file() => {
+                count += 1;
+                bytes = bytes.saturating_add(meta.len());
+            }
+            _ => missing += 1,
+        }
+    }
+    Ok((count, bytes, missing))
+}
+
+fn safe_zip_filename(name: &str) -> String {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let clean: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            _ => c,
+        })
+        .collect();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        "file".to_string()
+    } else {
+        clean
+    }
 }
 
 fn open_readonly(db_path: &Path) -> Result<Connection> {
@@ -295,7 +387,7 @@ pub fn pack_with_progress(
     progress: &dyn Fn(&str),
 ) -> Result<PackOutcome> {
     progress("正在检查目标位置");
-    let plan = plan(db_path, dest)?;
+    let plan = plan_with_options(db_path, dest, opts.with_media)?;
     // 「目标已存在」在 overwrite 下不算阻塞
     let hard: Vec<&String> = plan
         .blocked
@@ -315,6 +407,10 @@ pub fn pack_with_progress(
             db_bytes: plan.db_bytes,
             stats: plan.stats,
             sha256: String::new(),
+            with_media: opts.with_media,
+            media_packed: plan.media_count,
+            media_bytes: plan.media_bytes,
+            media_skipped: plan.missing_media,
         });
     }
     if dest.exists() && !opts.overwrite {
@@ -322,7 +418,6 @@ pub fn pack_with_progress(
     }
     // 不预先删除旧包：若写到一半失败（磁盘满、被中断），旧包必须还在。
     // 新包先写 .partial，成功后用 rename 原子替换（同一卷上是原子操作）。
-
 
     progress("正在创建数据库快照");
     let temp_db = dest.with_extension("wanpack.snapshot");
@@ -338,52 +433,109 @@ pub fn pack_with_progress(
         src.execute_batch(&format!("VACUUM INTO '{escaped}'"))?;
     }
 
-    let db_bytes = fs::read(&temp_db)?;
-    let sha = sha256_hex(&db_bytes);
-    let manifest = Manifest {
-        wanpack_version: WANPACK_VERSION,
-        app_version: app_version.to_string(),
-        schema_version: SCHEMA_VERSION,
-        created_at: chrono::Utc::now().timestamp(),
-        stats: plan.stats,
-        sources: plan.sources.clone(),
-        files: vec![PackFile {
-            path: DB_NAME.to_string(),
-            bytes: db_bytes.len() as u64,
-            sha256: sha.clone(),
-        }],
-    };
-    let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-
-    progress("正在写入整库包");
     let partial = dest.with_extension("wanpack.partial");
-    let entries = vec![
-        (MANIFEST_NAME.to_string(), manifest_json),
-        (DB_NAME.to_string(), db_bytes),
-    ];
-    zip_write(&partial, &entries)?;
-    fs::rename(&partial, dest)?;
-    let _ = fs::remove_file(&temp_db);
-    progress("完成");
+    let _ = fs::remove_file(&partial);
 
-    Ok(PackOutcome {
-        dest: dest.to_path_buf(),
-        pack_bytes: fs::metadata(dest).map(|m| m.len()).unwrap_or(0),
-        db_bytes: manifest.files[0].bytes,
-        stats: manifest.stats,
-        sha256: sha,
-    })
+    let result = (|| -> Result<PackOutcome> {
+        let mut zw = ZipStreamWriter::create(&partial)?;
+        progress("正在写入数据库快照");
+        let (db_len, db_sha) = zw.write_file_entry(DB_NAME, &temp_db)?;
+
+        let mut files = vec![PackFile {
+            path: DB_NAME.to_string(),
+            bytes: db_len,
+            sha256: db_sha.clone(),
+        }];
+        let mut media_entries = Vec::new();
+        let mut media_bytes_total = 0u64;
+        let mut media_skipped = 0usize;
+
+        if opts.with_media {
+            let conn = open_readonly(&temp_db)?;
+            let mut stmt = conn.prepare("SELECT id, path, filename FROM media ORDER BY id")?;
+            let rows: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let total = rows.len();
+            for (idx, (media_id, orig_path, filename)) in rows.into_iter().enumerate() {
+                if idx % 10 == 0 || idx + 1 == total {
+                    progress(&format!("正在流式打包原片 ({}/{})", idx + 1, total));
+                }
+                let p = Path::new(&orig_path);
+                let Ok(meta) = fs::metadata(p) else {
+                    media_skipped += 1;
+                    continue;
+                };
+                if !meta.is_file() {
+                    media_skipped += 1;
+                    continue;
+                }
+                let zip_path = format!("media/{media_id}/{}", safe_zip_filename(&filename));
+                let (bytes, sha) = zw.write_file_entry(&zip_path, p)?;
+                media_bytes_total = media_bytes_total.saturating_add(bytes);
+                files.push(PackFile {
+                    path: zip_path.clone(),
+                    bytes,
+                    sha256: sha.clone(),
+                });
+                media_entries.push(PackMediaEntry {
+                    media_id,
+                    zip_path,
+                    orig_path,
+                    bytes,
+                    sha256: sha,
+                });
+            }
+        }
+
+        let manifest = Manifest {
+            wanpack_version: WANPACK_VERSION,
+            app_version: app_version.to_string(),
+            schema_version: SCHEMA_VERSION,
+            created_at: chrono::Utc::now().timestamp(),
+            stats: plan.stats,
+            sources: plan.sources.clone(),
+            files,
+            includes_media: opts.with_media,
+            media_bytes: media_bytes_total,
+            media_entries,
+        };
+        let manifest_json = serde_json::to_vec_pretty(&manifest)?;
+
+        progress("正在写入清单并封装");
+        zw.write_bytes_entry(MANIFEST_NAME, &manifest_json)?;
+        zw.finish()?;
+
+        fs::rename(&partial, dest)?;
+        progress("完成");
+
+        Ok(PackOutcome {
+            dest: dest.to_path_buf(),
+            pack_bytes: fs::metadata(dest).map(|m| m.len()).unwrap_or(0),
+            db_bytes: db_len,
+            stats: manifest.stats,
+            sha256: db_sha,
+            with_media: opts.with_media,
+            media_packed: manifest.media_entries.len(),
+            media_bytes: media_bytes_total,
+            media_skipped,
+        })
+    })();
+
+    let _ = fs::remove_file(&temp_db);
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result
 }
 
 // ── 检查 / 恢复 ─────────────────────────────────────────────
 
-/// 只读打开包，返回 manifest（恢复前的预览）
+/// 只读打开包，返回 manifest（恢复前的预览；只读中央目录 + manifest，不把大包整份读入内存）
 pub fn inspect(pack_path: &Path) -> Result<Manifest> {
-    let entries = zip_read(pack_path)?;
-    let raw = entries
-        .get(MANIFEST_NAME)
-        .ok_or_else(|| PackError::Format(format!("缺少 {MANIFEST_NAME}")))?;
-    let manifest: Manifest = serde_json::from_slice(raw)?;
+    let mut zip = ZipIndex::open(pack_path)?;
+    let raw = zip.read_entry_bytes(MANIFEST_NAME)?;
+    let manifest: Manifest = serde_json::from_slice(&raw)?;
     if manifest.wanpack_version > WANPACK_VERSION {
         return Err(PackError::Format(format!(
             "包版本 {} 比本机支持的 {} 新",
@@ -391,17 +543,18 @@ pub fn inspect(pack_path: &Path) -> Result<Manifest> {
         )));
     }
     for f in &manifest.files {
-        let bytes = entries
+        let meta = zip
+            .entries
             .get(&f.path)
             .ok_or_else(|| PackError::Format(format!("缺少文件 {}", f.path)))?;
-        if bytes.len() as u64 != f.bytes {
+        if meta.size != f.bytes {
             return Err(PackError::Format(format!("{} 字节数不符", f.path)));
         }
     }
     Ok(manifest)
 }
 
-/// 恢复：校验 → 解出库 → 重映射路径 → 落到目的路径
+/// 恢复：校验 → 解出库 → 重映射路径 → 落到目的路径（兼容一期接口）
 pub fn restore(
     pack_path: &Path,
     dest_db: &Path,
@@ -409,7 +562,7 @@ pub fn restore(
     dry_run: bool,
     overwrite: bool,
 ) -> Result<RestoreOutcome> {
-    restore_with_progress(pack_path, dest_db, remap, dry_run, overwrite, &|_| {})
+    restore_with_media_progress(pack_path, dest_db, remap, None, dry_run, overwrite, &|_| {})
 }
 
 pub fn restore_with_progress(
@@ -420,43 +573,131 @@ pub fn restore_with_progress(
     overwrite: bool,
     progress: &dyn Fn(&str),
 ) -> Result<RestoreOutcome> {
-    progress("正在读取整库包");
-    let entries = zip_read(pack_path)?;
-    let manifest = inspect(pack_path)?;
+    restore_with_media_progress(pack_path, dest_db, remap, None, dry_run, overwrite, progress)
+}
 
-    // 校验 sha256（inspect 只核对了字节数）
-    let mut db_bytes = Vec::new();
-    for f in &manifest.files {
-        let bytes = entries
-            .get(&f.path)
-            .ok_or_else(|| PackError::Format(format!("缺少文件 {}", f.path)))?;
-        let got = sha256_hex(bytes);
-        if got != f.sha256 {
-            return Err(PackError::Format(format!(
-                "{} 校验失败（期望 {}，实际 {}）",
-                f.path, f.sha256, got
-            )));
-        }
-        if f.path == DB_NAME {
-            db_bytes = bytes.clone();
-        }
+/// 二期恢复：支持从带原片的 .wanpack 流式解包原片到 media_dest，并自动重写对应媒体路径；
+/// dry_run = true 时先校验包完整性并计算真实重映射/解包数量，但不写任何文件。
+pub fn restore_with_media_progress(
+    pack_path: &Path,
+    dest_db: &Path,
+    remap: &[Remap],
+    media_dest: Option<&Path>,
+    dry_run: bool,
+    overwrite: bool,
+    progress: &dyn Fn(&str),
+) -> Result<RestoreOutcome> {
+    progress("正在读取整库包索引");
+    let manifest = inspect(pack_path)?;
+    let mut zip = ZipIndex::open(pack_path)?;
+
+    let db_meta = manifest
+        .files
+        .iter()
+        .find(|f| f.path == DB_NAME)
+        .ok_or_else(|| PackError::Format(format!("包里没有 {DB_NAME}")))?;
+
+    progress("正在校验数据库完整性");
+    let db_bytes = zip.read_entry_bytes(DB_NAME)?;
+    let got = sha256_hex(&db_bytes);
+    if got != db_meta.sha256 {
+        return Err(PackError::Format(format!(
+            "{} 校验失败（期望 {}，实际 {}）",
+            db_meta.path, db_meta.sha256, got
+        )));
     }
     if db_bytes.is_empty() {
         return Err(PackError::Format(format!("包里没有 {DB_NAME}")));
     }
-    if dest_db.exists() && !overwrite {
+    if !dry_run && dest_db.exists() && !overwrite {
         return Err(PackError::Exists(dest_db.to_path_buf()));
     }
+
+    let extract_target = if manifest.includes_media {
+        media_dest.filter(|p| !p.as_os_str().is_empty())
+    } else {
+        None
+    };
+
     if dry_run {
-        return Ok(RestoreOutcome {
-            dest: dest_db.to_path_buf(),
-            stats: manifest.stats,
-            media_rewritten: 0,
-            sources_rewritten: 0,
-            media_unmapped: 0,
-        });
+        // 精确计算重映射/未映射/解包条数，不落任何文件
+        let temp_check = std::env::temp_dir().join(format!(
+            "wanflow-dryrun-{}-{}.db",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = fs::write(&temp_check, &db_bytes);
+        let dry_res = (|| -> Result<RestoreOutcome> {
+            let conn = Connection::open(&temp_check)?;
+            let mut extracted_ids = HashMap::new();
+            let mut extract_bytes = 0u64;
+            if let Some(dir) = extract_target {
+                for me in &manifest.media_entries {
+                    let target = dir.join(&me.zip_path);
+                    extracted_ids.insert(me.media_id, target.to_string_lossy().to_string());
+                    extract_bytes = extract_bytes.saturating_add(me.bytes);
+                }
+            }
+            let report = preview_remap_counts(&conn, remap, &extracted_ids)?;
+            Ok(RestoreOutcome {
+                dest: dest_db.to_path_buf(),
+                stats: manifest.stats,
+                media_rewritten: report.media_rewritten,
+                sources_rewritten: report.sources_rewritten,
+                media_unmapped: report.media_unmapped,
+                media_extracted: extracted_ids.len(),
+                media_extract_bytes: extract_bytes,
+                dry_run: true,
+            })
+        })();
+        let _ = fs::remove_file(&temp_check);
+        return dry_res;
     }
 
+    // 二期：如提供 media_dest 且包内含原片，先流式解包原片并逐文件校验 sha256
+    let mut extracted_map: HashMap<i64, String> = HashMap::new();
+    let mut media_extract_bytes = 0u64;
+    if let Some(dir) = extract_target {
+        fs::create_dir_all(dir)?;
+        let total = manifest.media_entries.len();
+        for (idx, me) in manifest.media_entries.iter().enumerate() {
+            if idx % 10 == 0 || idx + 1 == total {
+                progress(&format!("正在流式解包原片 ({}/{})", idx + 1, total));
+            }
+            // 安全防御：zip_path 不允许目录穿越
+            if me.zip_path.contains("..") || me.zip_path.starts_with('/') || me.zip_path.starts_with('\\') {
+                return Err(PackError::Unsafe(format!("包内路径不安全：{}", me.zip_path)));
+            }
+            let out_path = dir.join(&me.zip_path);
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let part = out_path.with_extension("wanpack.part");
+            let (written, sha) = zip.extract_entry_to_file(&me.zip_path, &part)?;
+            if written != me.bytes || sha != me.sha256 {
+                let _ = fs::remove_file(&part);
+                return Err(PackError::Format(format!(
+                    "{} 校验失败（期望 {}，实际 {}）",
+                    me.zip_path, me.sha256, sha
+                )));
+            }
+            if out_path.exists() {
+                if overwrite {
+                    fs::remove_file(&out_path)?;
+                    fs::rename(&part, &out_path)?;
+                } else {
+                    // 目标已存在且同内容则跳过覆盖；不同则保留已有文件不破坏
+                    let _ = fs::remove_file(&part);
+                }
+            } else {
+                fs::rename(&part, &out_path)?;
+            }
+            extracted_map.insert(me.media_id, out_path.to_string_lossy().to_string());
+            media_extract_bytes = media_extract_bytes.saturating_add(written);
+        }
+    }
+
+    progress("正在写入并重映射数据库");
     let tmp = dest_db.with_extension("restore.partial");
     if let Some(parent) = dest_db.parent() {
         if !parent.as_os_str().is_empty() {
@@ -467,7 +708,7 @@ pub fn restore_with_progress(
 
     let report = {
         let conn = Connection::open(&tmp)?;
-        remap_paths(&conn, remap)?
+        remap_paths_with_extracted(&conn, remap, &extracted_map, extract_target)?
     };
 
     if dest_db.exists() {
@@ -481,6 +722,7 @@ pub fn restore_with_progress(
         let conn = Connection::open(dest_db)?;
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;");
     }
+    progress("完成");
 
     Ok(RestoreOutcome {
         dest: dest_db.to_path_buf(),
@@ -488,6 +730,9 @@ pub fn restore_with_progress(
         media_rewritten: report.media_rewritten,
         sources_rewritten: report.sources_rewritten,
         media_unmapped: report.media_unmapped,
+        media_extracted: extracted_map.len(),
+        media_extract_bytes,
+        dry_run: false,
     })
 }
 
@@ -519,9 +764,47 @@ fn remap_one(path: &str, map: &[Remap]) -> Option<String> {
     None
 }
 
-fn remap_paths(conn: &Connection, map: &[Remap]) -> Result<RemapReport> {
+fn preview_remap_counts(
+    conn: &Connection,
+    map: &[Remap],
+    extracted: &HashMap<i64, String>,
+) -> Result<RemapReport> {
     let mut report = RemapReport::default();
-    if map.is_empty() {
+    {
+        let mut stmt = conn.prepare("SELECT root_path FROM sources WHERE root_path IS NOT NULL")?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for old in rows {
+            if remap_one(&old, map).is_some() {
+                report.sources_rewritten += 1;
+            }
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT id, path FROM media")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, old) in rows {
+            if extracted.contains_key(&id) || remap_one(&old, map).is_some() {
+                report.media_rewritten += 1;
+            } else {
+                report.media_unmapped += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn remap_paths_with_extracted(
+    conn: &Connection,
+    map: &[Remap],
+    extracted: &HashMap<i64, String>,
+    media_dest: Option<&Path>,
+) -> Result<RemapReport> {
+    let mut report = RemapReport::default();
+    if map.is_empty() && extracted.is_empty() {
         report.media_unmapped = count(conn, "media")? as usize;
         return Ok(report);
     }
@@ -543,6 +826,23 @@ fn remap_paths(conn: &Connection, map: &[Remap]) -> Result<RemapReport> {
             }
         }
     }
+    if let Some(dir) = media_dest {
+        if !extracted.is_empty() {
+            let root = dir.to_string_lossy().to_string();
+            let exists: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM sources WHERE root_path = ?1",
+                params![root],
+                |r| r.get(0),
+            )?;
+            if exists == 0 {
+                tx.execute(
+                    "INSERT INTO sources(kind, label, root_path, created_at) VALUES ('folder', '整库包解包原片', ?1, ?2)",
+                    params![root, chrono::Utc::now().timestamp()],
+                )?;
+                report.sources_rewritten += 1;
+            }
+        }
+    }
     {
         let mut stmt = tx.prepare("SELECT id, path FROM media")?;
         let rows = stmt
@@ -550,12 +850,14 @@ fn remap_paths(conn: &Connection, map: &[Remap]) -> Result<RemapReport> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
         for (id, old) in rows {
-            match remap_one(&old, map) {
-                Some(new) => {
-                    tx.execute("UPDATE media SET path = ?1 WHERE id = ?2", params![new, id])?;
-                    report.media_rewritten += 1;
-                }
-                None => report.media_unmapped += 1,
+            if let Some(new_path) = extracted.get(&id) {
+                tx.execute("UPDATE media SET path = ?1 WHERE id = ?2", params![new_path, id])?;
+                report.media_rewritten += 1;
+            } else if let Some(new) = remap_one(&old, map) {
+                tx.execute("UPDATE media SET path = ?1 WHERE id = ?2", params![new, id])?;
+                report.media_rewritten += 1;
+            } else {
+                report.media_unmapped += 1;
             }
         }
     }
@@ -569,8 +871,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-// ── store-only ZIP（写 / 读）──────────────────────────────────
-// 只支持 method=0；够用且产物可被系统 unzip 打开。
+// ── 流式 store-only ZIP（写 / 索引读）─────────────────────────
+// 只支持 method=0；64 KB 分块流式读写，大照片库不 OOM，产物可被系统 unzip 打开。
 
 fn crc32_table() -> [u32; 256] {
     let mut table = [0u32; 256];
@@ -584,75 +886,141 @@ fn crc32_table() -> [u32; 256] {
     table
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let table = crc32_table();
-    let mut crc = 0xFFFF_FFFFu32;
+fn crc32_update(table: &[u32; 256], mut crc: u32, data: &[u8]) -> u32 {
     for b in data {
         crc = table[((crc ^ *b as u32) & 0xFF) as usize] ^ (crc >> 8);
     }
-    crc ^ 0xFFFF_FFFF
+    crc
 }
 
-fn zip_write(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut central: Vec<u8> = Vec::new();
-    // 固定时间戳 2026-01-01 00:00，避免打包结果不稳定
-    let dos_time: u16 = 0;
-    let dos_date: u16 = ((2026 - 1980) << 9) | (1 << 5) | 1;
+struct ZipStreamWriter {
+    w: BufWriter<File>,
+    central: Vec<u8>,
+    count: u16,
+    table: [u32; 256],
+}
 
-    for (name, data) in entries {
-        let name_bytes = name.as_bytes();
-        let crc = crc32(data);
-        let offset = out.len() as u32;
-        let size = data.len() as u32;
+impl ZipStreamWriter {
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = ((2026 - 1980) << 9) | (1 << 5) | 1;
 
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 名
-        out.extend_from_slice(&0u16.to_le_bytes()); // method: store
-        out.extend_from_slice(&dos_time.to_le_bytes());
-        out.extend_from_slice(&dos_date.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
-        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        central.extend_from_slice(&0x0800u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes()); // method
-        central.extend_from_slice(&dos_time.to_le_bytes());
-        central.extend_from_slice(&dos_date.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&size.to_le_bytes());
-        central.extend_from_slice(&size.to_le_bytes());
-        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes()); // extra
-        central.extend_from_slice(&0u16.to_le_bytes()); // comment
-        central.extend_from_slice(&0u16.to_le_bytes()); // disk
-        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name_bytes);
+    fn create(dest: &Path) -> Result<Self> {
+        let f = File::create(dest)?;
+        Ok(Self {
+            w: BufWriter::with_capacity(64 * 1024, f),
+            central: Vec::new(),
+            count: 0,
+            table: crc32_table(),
+        })
     }
 
-    let cd_offset = out.len() as u32;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
+    fn write_bytes_entry(&mut self, name: &str, data: &[u8]) -> Result<(u64, String)> {
+        let mut cursor = io::Cursor::new(data);
+        self.write_reader_entry(name, &mut cursor)
+    }
 
-    fs::write(dest, out)?;
-    Ok(())
+    fn write_file_entry(&mut self, name: &str, src: &Path) -> Result<(u64, String)> {
+        let f = File::open(src)?;
+        let mut reader = BufReader::with_capacity(64 * 1024, f);
+        self.write_reader_entry(name, &mut reader)
+    }
+
+    fn write_reader_entry<R: Read>(&mut self, name: &str, reader: &mut R) -> Result<(u64, String)> {
+        let offset = self.w.stream_position()?;
+        if offset > u32::MAX as u64 {
+            return Err(PackError::Unsafe("整库包超过 4 GiB 32 位 ZIP 上限".into()));
+        }
+        let name_bytes = name.as_bytes();
+        // 先写占位 CRC / size，流式写完正文后回填
+        self.w.write_all(&0x0403_4b50u32.to_le_bytes())?;
+        self.w.write_all(&20u16.to_le_bytes())?;
+        self.w.write_all(&0x0800u16.to_le_bytes())?;
+        self.w.write_all(&0u16.to_le_bytes())?; // store
+        self.w.write_all(&Self::DOS_TIME.to_le_bytes())?;
+        self.w.write_all(&Self::DOS_DATE.to_le_bytes())?;
+        self.w.write_all(&0u32.to_le_bytes())?; // crc placeholder
+        self.w.write_all(&0u32.to_le_bytes())?; // csize placeholder
+        self.w.write_all(&0u32.to_le_bytes())?; // usize placeholder
+        self.w.write_all(&(name_bytes.len() as u16).to_le_bytes())?;
+        self.w.write_all(&0u16.to_le_bytes())?; // extra len
+        self.w.write_all(name_bytes)?;
+
+        let mut buf = [0u8; 64 * 1024];
+        let mut crc = 0xFFFF_FFFFu32;
+        let mut sha = Sha256::new();
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            let chunk = &buf[..n];
+            crc = crc32_update(&self.table, crc, chunk);
+            sha.update(chunk);
+            self.w.write_all(chunk)?;
+            total = total.saturating_add(n as u64);
+        }
+        let crc = crc ^ 0xFFFF_FFFF;
+        if total > u32::MAX as u64 {
+            return Err(PackError::Unsafe(format!("{name} 超过单文件 4 GiB 上限")));
+        }
+        let size32 = total as u32;
+        let end_pos = self.w.stream_position()?;
+        if end_pos > u32::MAX as u64 {
+            return Err(PackError::Unsafe("整库包超过 4 GiB 32 位 ZIP 上限".into()));
+        }
+
+        // 回填本地头的 crc + csize + usize（偏移 14..26）
+        self.w.seek(SeekFrom::Start(offset + 14))?;
+        self.w.write_all(&crc.to_le_bytes())?;
+        self.w.write_all(&size32.to_le_bytes())?;
+        self.w.write_all(&size32.to_le_bytes())?;
+        self.w.seek(SeekFrom::Start(end_pos))?;
+
+        self.central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        self.central.extend_from_slice(&20u16.to_le_bytes());
+        self.central.extend_from_slice(&20u16.to_le_bytes());
+        self.central.extend_from_slice(&0x0800u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&Self::DOS_TIME.to_le_bytes());
+        self.central.extend_from_slice(&Self::DOS_DATE.to_le_bytes());
+        self.central.extend_from_slice(&crc.to_le_bytes());
+        self.central.extend_from_slice(&size32.to_le_bytes());
+        self.central.extend_from_slice(&size32.to_le_bytes());
+        self.central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u32.to_le_bytes());
+        self.central.extend_from_slice(&(offset as u32).to_le_bytes());
+        self.central.extend_from_slice(name_bytes);
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or_else(|| PackError::Unsafe("整库包条目数超过 65535 上限".into()))?;
+
+        let sha_hex: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        Ok((total, sha_hex))
+    }
+
+    fn finish(mut self) -> Result<()> {
+        let cd_offset = self.w.stream_position()?;
+        if cd_offset > u32::MAX as u64 {
+            return Err(PackError::Unsafe("整库包超过 4 GiB 32 位 ZIP 上限".into()));
+        }
+        self.w.write_all(&self.central)?;
+        self.w.write_all(&0x0605_4b50u32.to_le_bytes())?;
+        self.w.write_all(&0u16.to_le_bytes())?;
+        self.w.write_all(&0u16.to_le_bytes())?;
+        self.w.write_all(&self.count.to_le_bytes())?;
+        self.w.write_all(&self.count.to_le_bytes())?;
+        self.w.write_all(&(self.central.len() as u32).to_le_bytes())?;
+        self.w.write_all(&(cd_offset as u32).to_le_bytes())?;
+        self.w.write_all(&0u16.to_le_bytes())?;
+        self.w.flush()?;
+        Ok(())
+    }
 }
 
 fn rd_u16(buf: &[u8], at: usize) -> Result<u16> {
@@ -667,67 +1035,151 @@ fn rd_u32(buf: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
-fn zip_read(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-    let buf = fs::read(path)?;
-    if buf.len() < 22 {
-        return Err(PackError::Format("不是 zip：文件太短".into()));
-    }
-    // EOCD 在结尾，可能有注释，从后往前找签名
-    let mut eocd = None;
-    let start = buf.len().saturating_sub(22 + 0xFFFF);
-    for i in (start..=buf.len() - 22).rev() {
-        if rd_u32(&buf, i)? == 0x0605_4b50 {
-            eocd = Some(i);
-            break;
-        }
-    }
-    let eocd = eocd.ok_or_else(|| PackError::Format("不是 zip：找不到目录尾".into()))?;
-    let total = rd_u16(&buf, eocd + 10)? as usize;
-    let cd_offset = rd_u32(&buf, eocd + 16)? as usize;
+#[derive(Clone, Debug)]
+struct ZipEntryMeta {
+    crc: u32,
+    size: u64,
+    data_offset: u64,
+}
 
-    let mut out = BTreeMap::new();
-    let mut p = cd_offset;
-    for _ in 0..total {
-        if rd_u32(&buf, p)? != 0x0201_4b50 {
-            return Err(PackError::Format("中央目录损坏".into()));
-        }
-        let method = rd_u16(&buf, p + 10)?;
-        let crc = rd_u32(&buf, p + 16)?;
-        let csize = rd_u32(&buf, p + 20)? as usize;
-        let name_len = rd_u16(&buf, p + 28)? as usize;
-        let extra_len = rd_u16(&buf, p + 30)? as usize;
-        let comment_len = rd_u16(&buf, p + 32)? as usize;
-        let local_offset = rd_u32(&buf, p + 42)? as usize;
-        let name_start = p + 46;
-        let name = String::from_utf8_lossy(
-            buf.get(name_start..name_start + name_len)
-                .ok_or_else(|| PackError::Format("zip 名字越界".into()))?,
-        )
-        .to_string();
+struct ZipIndex {
+    file: File,
+    entries: BTreeMap<String, ZipEntryMeta>,
+    table: [u32; 256],
+}
 
-        if method != 0 {
-            return Err(PackError::Format(format!(
-                "{name} 是压缩条目（method={method}），本实现只读 store"
-            )));
+impl ZipIndex {
+    fn open(path: &Path) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len < 22 {
+            return Err(PackError::Format("不是 zip：文件太短".into()));
         }
-        // 本地头长度可变（extra 通常为 0，但不假设）
-        if rd_u32(&buf, local_offset)? != 0x0403_4b50 {
-            return Err(PackError::Format(format!("{name} 本地头损坏")));
+        // 只读末尾最多 65557 字节找 EOCD，不把整包加载到内存
+        let tail_start = len.saturating_sub(22 + 0xFFFF);
+        file.seek(SeekFrom::Start(tail_start))?;
+        let mut tail = vec![0u8; (len - tail_start) as usize];
+        file.read_exact(&mut tail)?;
+
+        let mut eocd = None;
+        for i in (0..=tail.len() - 22).rev() {
+            if rd_u32(&tail, i)? == 0x0605_4b50 {
+                eocd = Some(i);
+                break;
+            }
         }
-        let l_name_len = rd_u16(&buf, local_offset + 26)? as usize;
-        let l_extra_len = rd_u16(&buf, local_offset + 28)? as usize;
-        let data_start = local_offset + 30 + l_name_len + l_extra_len;
-        let data = buf
-            .get(data_start..data_start + csize)
-            .ok_or_else(|| PackError::Format(format!("{name} 数据越界")))?
-            .to_vec();
-        if crc32(&data) != crc {
+        let eocd = eocd.ok_or_else(|| PackError::Format("不是 zip：找不到目录尾".into()))?;
+        let total = rd_u16(&tail, eocd + 10)? as usize;
+        let cd_size = rd_u32(&tail, eocd + 12)? as usize;
+        let cd_offset = rd_u32(&tail, eocd + 16)? as u64;
+        if cd_offset + cd_size as u64 > len {
+            return Err(PackError::Format("中央目录越界".into()));
+        }
+
+        file.seek(SeekFrom::Start(cd_offset))?;
+        let mut cd = vec![0u8; cd_size];
+        file.read_exact(&mut cd)?;
+
+        let mut entries = BTreeMap::new();
+        let mut p = 0usize;
+        for _ in 0..total {
+            if rd_u32(&cd, p)? != 0x0201_4b50 {
+                return Err(PackError::Format("中央目录损坏".into()));
+            }
+            let method = rd_u16(&cd, p + 10)?;
+            let crc = rd_u32(&cd, p + 16)?;
+            let csize = rd_u32(&cd, p + 20)? as u64;
+            let name_len = rd_u16(&cd, p + 28)? as usize;
+            let extra_len = rd_u16(&cd, p + 30)? as usize;
+            let comment_len = rd_u16(&cd, p + 32)? as usize;
+            let local_offset = rd_u32(&cd, p + 42)? as u64;
+            let name_start = p + 46;
+            let name = String::from_utf8_lossy(
+                cd.get(name_start..name_start + name_len)
+                    .ok_or_else(|| PackError::Format("zip 名字越界".into()))?,
+            )
+            .to_string();
+            if method != 0 {
+                return Err(PackError::Format(format!(
+                    "{name} 是压缩条目（method={method}），本实现只读 store"
+                )));
+            }
+            // 读取 30 字节本地头确定实际 data_offset
+            file.seek(SeekFrom::Start(local_offset))?;
+            let mut lh = [0u8; 30];
+            file.read_exact(&mut lh)?;
+            if rd_u32(&lh, 0)? != 0x0403_4b50 {
+                return Err(PackError::Format(format!("{name} 本地头损坏")));
+            }
+            let l_name_len = rd_u16(&lh, 26)? as u64;
+            let l_extra_len = rd_u16(&lh, 28)? as u64;
+            let data_offset = local_offset + 30 + l_name_len + l_extra_len;
+            if data_offset + csize > len {
+                return Err(PackError::Format(format!("{name} 数据越界")));
+            }
+            entries.insert(
+                name,
+                ZipEntryMeta {
+                    crc,
+                    size: csize,
+                    data_offset,
+                },
+            );
+            p = name_start + name_len + extra_len + comment_len;
+        }
+
+        Ok(Self {
+            file,
+            entries,
+            table: crc32_table(),
+        })
+    }
+
+    fn read_entry_bytes(&mut self, name: &str) -> Result<Vec<u8>> {
+        let meta = self
+            .entries
+            .get(name)
+            .ok_or_else(|| PackError::Format(format!("缺少 {name}")))?
+            .clone();
+        self.file.seek(SeekFrom::Start(meta.data_offset))?;
+        let mut data = vec![0u8; meta.size as usize];
+        self.file.read_exact(&mut data)?;
+        let got_crc = crc32_update(&self.table, 0xFFFF_FFFF, &data) ^ 0xFFFF_FFFF;
+        if got_crc != meta.crc {
             return Err(PackError::Format(format!("{name} CRC 校验失败")));
         }
-        out.insert(name, data);
-        p = name_start + name_len + extra_len + comment_len;
+        Ok(data)
     }
-    Ok(out)
+
+    fn extract_entry_to_file(&mut self, name: &str, dest: &Path) -> Result<(u64, String)> {
+        let meta = self
+            .entries
+            .get(name)
+            .ok_or_else(|| PackError::Format(format!("缺少 {name}")))?
+            .clone();
+        self.file.seek(SeekFrom::Start(meta.data_offset))?;
+        let mut out = BufWriter::with_capacity(64 * 1024, File::create(dest)?);
+        let mut remaining = meta.size;
+        let mut buf = [0u8; 64 * 1024];
+        let mut crc = 0xFFFF_FFFFu32;
+        let mut sha = Sha256::new();
+        while remaining > 0 {
+            let want = (remaining as usize).min(buf.len());
+            self.file.read_exact(&mut buf[..want])?;
+            let chunk = &buf[..want];
+            crc = crc32_update(&self.table, crc, chunk);
+            sha.update(chunk);
+            out.write_all(chunk)?;
+            remaining -= want as u64;
+        }
+        out.flush()?;
+        let got_crc = crc ^ 0xFFFF_FFFF;
+        if got_crc != meta.crc {
+            return Err(PackError::Format(format!("{name} CRC 校验失败")));
+        }
+        let sha_hex: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        Ok((meta.size, sha_hex))
+    }
 }
 
 #[cfg(test)]
@@ -847,9 +1299,15 @@ mod tests {
             stats: PackStats { media: 1, actions: 0, tags: 0, albums: 0, faces: 0 },
             sources: vec![],
             blocked: vec![],
+            with_media: true,
+            media_count: 2,
+            media_bytes: 2048,
+            missing_media: 0,
         };
         let json = serde_json::to_string(&plan).unwrap();
         assert!(json.contains("dbBytes"), "{json}");
+        assert!(json.contains("withMedia"), "{json}");
+        assert!(json.contains("mediaBytes"), "{json}");
         assert!(!json.contains("db_bytes"), "{json}");
 
         let manifest = Manifest {
@@ -860,10 +1318,14 @@ mod tests {
             stats: PackStats::default(),
             sources: vec![],
             files: vec![],
+            includes_media: true,
+            media_bytes: 2048,
+            media_entries: vec![],
         };
         let mj = serde_json::to_string(&manifest).unwrap();
         assert!(mj.contains("wanpackVersion"), "{mj}");
         assert!(mj.contains("schemaVersion"), "{mj}");
+        assert!(mj.contains("includesMedia"), "{mj}");
 
         // 入参也按 camelCase 收（前端传 { from, to }）
         let r: Remap = serde_json::from_str(r#"{"from":"/a","to":"/b"}"#).unwrap();
@@ -932,7 +1394,7 @@ mod tests {
         };
         let db = PathBuf::from(db);
         let dest = PathBuf::from("/tmp/wf-live.wanpack");
-        let out = pack(&db, &dest, "live", false, &PackOptions { overwrite: true }).unwrap();
+        let out = pack(&db, &dest, "live", false, &PackOptions { overwrite: true, with_media: false }).unwrap();
         println!("pack stats={:?} bytes={}", out.stats, out.pack_bytes);
 
         let m = inspect(&dest).unwrap();
@@ -1069,13 +1531,13 @@ mod tests {
         let db = seed_db(dir.path(), root.to_str().unwrap());
         let dest = dir.path().join("family.wanpack");
 
-        pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true }).unwrap();
+        pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true, with_media: false }).unwrap();
         let before = fs::read(&dest).unwrap();
         assert!(!before.is_empty());
 
         // 把源库弄坏：新包一定打不出来
         fs::write(&db, b"this is not a sqlite database").unwrap();
-        let err = pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true });
+        let err = pack(&db, &dest, "9.9.9", false, &PackOptions { overwrite: true, with_media: false });
         assert!(err.is_err(), "坏库还能打包成功？");
 
         assert!(dest.exists(), "旧包被删了");
@@ -1092,7 +1554,7 @@ mod tests {
 
         // 建一个在用库，并写入一条只存在于 WAL 里的数据（不 checkpoint）
         let conn = {
-            let mut c = crate::db::init(&live).unwrap();
+            let c = crate::db::init(&live).unwrap();
             c.execute_batch("PRAGMA wal_autocheckpoint=0;").unwrap();
             c.execute(
                 "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash,
@@ -1164,6 +1626,97 @@ mod tests {
         }
         assert!(cache.join("wanflow.db").exists());
         assert!(cache.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn pack_with_media_roundtrip_and_dry_run_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("photos");
+        fs::create_dir_all(root.join("2026")).unwrap();
+        let p1 = root.join("2026/photo1.jpg");
+        let p2 = root.join("2026/photo2.jpg");
+        // photo3 故意缺失，验证打包跳过缺失文件不崩
+        fs::write(&p1, b"fake-jpeg-bytes-one-1234567890").unwrap();
+        fs::write(&p2, b"fake-jpeg-bytes-two-abcdefghij").unwrap();
+
+        let db = seed_db(dir.path(), root.to_str().unwrap());
+        let pack_path = dir.path().join("with-media.wanpack");
+
+        let plan = plan_with_options(&db, &pack_path, true).unwrap();
+        assert!(plan.with_media);
+        assert_eq!(plan.media_count, 2);
+        assert_eq!(plan.missing_media, 1);
+        assert_eq!(plan.media_bytes, 60);
+
+        let out = pack(
+            &db,
+            &pack_path,
+            "0.2.8",
+            false,
+            &PackOptions {
+                overwrite: false,
+                with_media: true,
+            },
+        )
+        .unwrap();
+        assert!(out.with_media);
+        assert_eq!(out.media_packed, 2);
+        assert_eq!(out.media_skipped, 1);
+        assert_eq!(out.media_bytes, 60);
+
+        // 原图未动一个字节
+        assert_eq!(fs::read(&p1).unwrap(), b"fake-jpeg-bytes-one-1234567890");
+        assert_eq!(fs::read(&p2).unwrap(), b"fake-jpeg-bytes-two-abcdefghij");
+
+        let manifest = inspect(&pack_path).unwrap();
+        assert!(manifest.includes_media);
+        assert_eq!(manifest.media_entries.len(), 2);
+        assert_eq!(manifest.media_bytes, 60);
+
+        // 恢复 dry-run：不落盘但返回准确预测
+        let dest_db = dir.path().join("out/restored.db");
+        let media_out = dir.path().join("out/extracted");
+        let dry = restore_with_media_progress(
+            &pack_path,
+            &dest_db,
+            &[],
+            Some(&media_out),
+            true,
+            false,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(dry.dry_run);
+        assert_eq!(dry.media_extracted, 2);
+        assert_eq!(dry.media_extract_bytes, 60);
+        assert_eq!(dry.media_rewritten, 2);
+        assert_eq!(dry.media_unmapped, 1);
+        assert!(!dest_db.exists());
+        assert!(!media_out.exists());
+
+        // 真正恢复：流式解包 + 校验 sha256 + 数据库路径重写
+        let real = restore_with_media_progress(
+            &pack_path,
+            &dest_db,
+            &[],
+            Some(&media_out),
+            false,
+            false,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(!real.dry_run);
+        assert_eq!(real.media_extracted, 2);
+        assert_eq!(real.media_extract_bytes, 60);
+        assert_eq!(real.media_rewritten, 2);
+        assert_eq!(real.media_unmapped, 1);
+
+        let conn = crate::db::init(&dest_db).unwrap();
+        let restored_p1: String = conn
+            .query_row("SELECT path FROM media WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert!(restored_p1.starts_with(media_out.to_str().unwrap()), "{restored_p1}");
+        assert_eq!(fs::read(&restored_p1).unwrap(), b"fake-jpeg-bytes-one-1234567890");
     }
 }
 
@@ -1274,15 +1827,24 @@ pub fn restore_to_pending_with_progress(
     dry_run: bool,
     progress: &dyn Fn(&str),
 ) -> Result<RestoreOutcome> {
+    restore_to_pending_with_media_progress(pack_path, cache, remap, None, dry_run, progress)
+}
+
+pub fn restore_to_pending_with_media_progress(
+    pack_path: &Path,
+    cache: &Path,
+    remap: &[Remap],
+    media_dest: Option<&Path>,
+    dry_run: bool,
+    progress: &dyn Fn(&str),
+) -> Result<RestoreOutcome> {
     progress("正在校验整库包");
     let pending = cache.join(PENDING_NAME);
-    // pending 是上次没换成的残留，直接覆盖
-    if pending.exists() {
+    // dry_run 不动 pending；真正写入时才覆盖上次未换成的残留
+    if !dry_run && pending.exists() {
         let _ = fs::remove_file(&pending);
     }
-    restore(pack_path, &pending, remap, dry_run, true)
-
-
+    restore_with_media_progress(pack_path, &pending, remap, media_dest, dry_run, true, progress)
 }
 
 /// 旧库备份会随着每次换库累积（每份可能几十上百 MB）。只保留最近 `keep` 份。

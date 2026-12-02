@@ -34,14 +34,17 @@ onBeforeUnmount(() => {
 
 // 打包
 const dest = ref("");
+const withMedia = ref(false);
 const plan = ref<WanpackPlan | null>(null);
-const packed = ref<{ dest: string; bytes: number; sha: string } | null>(null);
+const packed = ref<{ dest: string; bytes: number; sha: string; mediaPacked: number; mediaSkipped: number } | null>(null);
 
 // 恢复
 const packPath = ref("");
 const manifest = ref<WanpackManifest | null>(null);
 const destDb = ref("");
+const mediaDest = ref("");
 const mapped = ref<Record<number, string>>({});
+const restorePreview = ref<WanpackRestoreOutcome | null>(null);
 const restored = ref<WanpackRestoreOutcome | null>(null);
 // 直接替换当前库：先写 pending，重启后由启动钩子交换
 const replaceLive = ref(false);
@@ -87,7 +90,7 @@ async function preview() {
   busy.value = true;
   error.value = "";
   try {
-    plan.value = await api.wanpackPlan(dest.value);
+    plan.value = await api.wanpackPlan(dest.value, withMedia.value);
   } catch (e) {
     error.value = errText(e);
   } finally {
@@ -101,8 +104,14 @@ async function runPack() {
   error.value = "";
   stage.value = "准备中";
   try {
-    const out = await api.wanpackPack(dest.value, false, false);
-    packed.value = { dest: out.dest, bytes: out.packBytes, sha: out.sha256 };
+    const out = await api.wanpackPack(dest.value, false, false, withMedia.value);
+    packed.value = {
+      dest: out.dest,
+      bytes: out.packBytes,
+      sha: out.sha256,
+      mediaPacked: out.mediaPacked,
+      mediaSkipped: out.mediaSkipped,
+    };
     emit("done", "整库包已生成：" + out.dest);
   } catch (e) {
     error.value = errText(e);
@@ -123,7 +132,10 @@ async function pickPack() {
   if (!picked) return;
   packPath.value = String(picked);
   manifest.value = null;
+  restorePreview.value = null;
   restored.value = null;
+  staged.value = null;
+  mediaDest.value = "";
   mapped.value = {};
   destDb.value = packPath.value.replace(/\.wanpack$/i, "") + "-restored.db";
   busy.value = true;
@@ -133,6 +145,32 @@ async function pickPack() {
     error.value = errText(e);
   } finally {
     busy.value = false;
+  }
+}
+
+async function pickMediaDest() {
+  const picked = await open({ directory: true, title: "把包里的原片解包到哪个文件夹" });
+  if (!picked) return;
+  mediaDest.value = String(picked);
+  restorePreview.value = null;
+}
+
+async function previewRestore() {
+  if (!manifest.value) return;
+  if (!replaceLive.value && !destDb.value) return;
+  busy.value = true;
+  error.value = "";
+  stage.value = "正在预览恢复方案";
+  try {
+    const mDir = manifest.value.includesMedia && mediaDest.value ? mediaDest.value : undefined;
+    restorePreview.value = replaceLive.value
+      ? await api.wanpackRestoreLive(packPath.value, remapList.value, true, mDir)
+      : await api.wanpackRestore(packPath.value, destDb.value, remapList.value, true, false, mDir);
+  } catch (e) {
+    error.value = errText(e);
+  } finally {
+    busy.value = false;
+    stage.value = "";
   }
 }
 
@@ -158,6 +196,7 @@ async function runRestore() {
   busy.value = true;
   error.value = "";
   try {
+    const mDir = manifest.value.includesMedia && mediaDest.value ? mediaDest.value : undefined;
     if (replaceLive.value) {
       // 换库是不可撤销动作（虽然会留备份）：必须明确确认，勾选框不算确认。
       const ok = await askConfirm({
@@ -168,9 +207,9 @@ async function runRestore() {
         danger: true,
       });
       if (!ok) return;
-      staged.value = await api.wanpackRestoreLive(packPath.value, remapList.value, false);
+      staged.value = await api.wanpackRestoreLive(packPath.value, remapList.value, false, mDir);
     } else {
-      restored.value = await api.wanpackRestore(packPath.value, destDb.value, remapList.value, false, false);
+      restored.value = await api.wanpackRestore(packPath.value, destDb.value, remapList.value, false, false, mDir);
       emit("done", "整库已恢复：" + restored.value.dest);
     }
   } catch (e) {
@@ -211,15 +250,29 @@ async function restartNow() {
             <span class="wp-path">{{ dest || "还没选" }}</span>
           </div>
           <div class="form-row">
-            <button :disabled="!dest || busy" @click="preview">预览</button>
+            <label>内容</label>
+            <label class="wp-check">
+              <input type="checkbox" v-model="withMedia" @change="plan = null" />
+              同时打入原片文件（流式打包，原片只读不动）
+            </label>
+          </div>
+          <div class="form-row">
+            <button :disabled="!dest || busy" @click="preview">先看打包方案</button>
             <button class="primary" :disabled="!plan || plan.blocked.length > 0 || busy" @click="runPack">
               {{ busy ? (stage || "打包中…") : "开始打包" }}
             </button>
-            <span v-if="plan" class="hint">{{ statsLine(plan.stats) }} · 库文件 {{ fmtBytes(plan.dbBytes) }}</span>
+            <span v-if="plan" class="hint">
+              {{ statsLine(plan.stats) }} · 库文件 {{ fmtBytes(plan.dbBytes) }}
+              <template v-if="plan.withMedia">
+                · 含原片 {{ plan.mediaCount }} 张（{{ fmtBytes(plan.mediaBytes) }}）<template v-if="plan.missingMedia > 0"> · 缺失 {{ plan.missingMedia }} 张将跳过</template>
+              </template>
+            </span>
           </div>
           <div v-for="(b, i) in plan ? plan.blocked : []" :key="i" class="wp-warn">{{ b }}</div>
           <div v-if="packed" class="wp-ok">
             <b>已生成</b> {{ packed.dest }} · {{ fmtBytes(packed.bytes) }} · sha256 {{ packed.sha.slice(0, 12) }}…
+            <template v-if="packed.mediaPacked > 0"> · 已带原片 {{ packed.mediaPacked }} 张</template>
+            <template v-if="packed.mediaSkipped > 0">（跳过离线 {{ packed.mediaSkipped }} 张）</template>
           </div>
         </template>
 
@@ -235,12 +288,20 @@ async function restartNow() {
           </div>
           <div v-if="manifest" class="wp-facts">
             <div><b>来自</b> WanFlow v{{ manifest.appVersion }} · 打包于 {{ fmtTime(manifest.createdAt) }}</div>
-            <div><b>内容</b> {{ statsLine(manifest.stats) }} · 库文件 {{ fmtBytes(manifest.files[0] ? manifest.files[0].bytes : 0) }}</div>
+            <div>
+              <b>内容</b> {{ statsLine(manifest.stats) }} · 库文件 {{ fmtBytes(manifest.files[0] ? manifest.files[0].bytes : 0) }}
+              <template v-if="manifest.includesMedia"> · 含原片 {{ manifest.mediaEntries?.length ?? 0 }} 张（{{ fmtBytes(manifest.mediaBytes ?? 0) }}）</template>
+            </div>
+          </div>
+          <div v-if="manifest && manifest.includesMedia" class="form-row">
+            <label>解包原片</label>
+            <button :disabled="busy" @click="pickMediaDest">{{ mediaDest ? "改文件夹…" : "选择文件夹…" }}</button>
+            <span class="wp-path">{{ mediaDest || "不选则只恢复库，不解包原片" }}</span>
           </div>
           <div class="form-row">
             <label>方式</label>
             <label class="wp-check">
-              <input type="checkbox" v-model="replaceLive" />
+              <input type="checkbox" v-model="replaceLive" @change="restorePreview = null" />
               直接替换当前库（重启后生效）
             </label>
           </div>
@@ -265,17 +326,31 @@ async function restartNow() {
           </div>
 
           <div class="form-row">
+            <button :disabled="!manifest || (!replaceLive && !destDb) || busy" @click="previewRestore">
+              先看恢复方案
+            </button>
             <button class="primary" :disabled="!manifest || (!replaceLive && !destDb) || busy" @click="runRestore">
               {{ busy ? (stage || "恢复中…") : replaceLive ? "准备好替换" : "开始恢复" }}
             </button>
             <span v-if="manifest && !replaceLive" class="hint">恢复完当前库仍然不变</span>
           </div>
+          <div v-if="restorePreview" class="wp-facts">
+            <div>
+              <b>预览（未写入）</b>
+              将重写 {{ restorePreview.mediaRewritten }} 张路径 · 未映射 {{ restorePreview.mediaUnmapped }} 张
+              <template v-if="restorePreview.mediaExtracted > 0">
+                · 将解包原片 {{ restorePreview.mediaExtracted }} 张（{{ fmtBytes(restorePreview.mediaExtractBytes) }}）
+              </template>
+            </div>
+          </div>
           <div v-if="staged" class="wp-ok">
             <b>已准备好</b> 重启后由新库接管 · 重写 {{ staged.mediaRewritten }} 张路径 · 未映射 {{ staged.mediaUnmapped }} 张
+            <template v-if="staged.mediaExtracted > 0"> · 已解包原片 {{ staged.mediaExtracted }} 张</template>
             <button class="wp-restart" :disabled="busy" @click="restartNow">立即重启</button>
           </div>
           <div v-if="restored" class="wp-ok">
             <b>已恢复</b> {{ restored.dest }} · 重写 {{ restored.mediaRewritten }} 张路径 · 未映射 {{ restored.mediaUnmapped }} 张
+            <template v-if="restored.mediaExtracted > 0"> · 已解包原片 {{ restored.mediaExtracted }} 张</template>
           </div>
         </template>
 

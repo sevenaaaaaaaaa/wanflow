@@ -1429,9 +1429,11 @@ pub fn resolve_suggestions(state: State<'_, AppState>, ids: Vec<i64>, apply: boo
 pub fn wanpack_plan(
     state: State<'_, AppState>,
     dest: String,
+    with_media: Option<bool>,
 ) -> Result<crate::wanpack::PackPlan, String> {
     let db = state.cache_dir.join("wanflow.db");
-    crate::wanpack::plan(&db, Path::new(&dest)).map_err(|e| e.to_string())
+    crate::wanpack::plan_with_options(&db, Path::new(&dest), with_media.unwrap_or(false))
+        .map_err(|e| e.to_string())
 }
 
 /// 打包可能几百 MB：必须在阻塞线程池里跑，并且报阶段进度。
@@ -1443,11 +1445,15 @@ pub async fn wanpack_pack(
     dest: String,
     dry_run: bool,
     overwrite: bool,
+    with_media: Option<bool>,
 ) -> Result<crate::wanpack::PackOutcome, String> {
     let db = state.cache_dir.join("wanflow.db");
     drop(state);
     let version = app.package_info().version.to_string();
-    let opts = crate::wanpack::PackOptions { overwrite };
+    let opts = crate::wanpack::PackOptions {
+        overwrite,
+        with_media: with_media.unwrap_or(false),
+    };
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let progress = |stage: &str| {
@@ -1474,6 +1480,7 @@ pub async fn wanpack_restore(
     remap: Vec<crate::wanpack::Remap>,
     dry_run: bool,
     overwrite: bool,
+    media_dest: Option<String>,
 ) -> Result<crate::wanpack::RestoreOutcome, String> {
     let live = state.cache_dir.join("wanflow.db");
     if Path::new(&dest) == live {
@@ -1485,10 +1492,12 @@ pub async fn wanpack_restore(
         let progress = |stage: &str| {
             let _ = app2.emit("wanpack://progress", stage.to_string());
         };
-        crate::wanpack::restore_with_progress(
+        let media_path = media_dest.as_deref().filter(|s| !s.trim().is_empty()).map(Path::new);
+        crate::wanpack::restore_with_media_progress(
             Path::new(&pack),
             Path::new(&dest),
             &remap,
+            media_path,
             dry_run,
             overwrite,
             &progress,
@@ -1509,6 +1518,7 @@ pub async fn wanpack_restore_live(
     pack: String,
     remap: Vec<crate::wanpack::Remap>,
     dry_run: bool,
+    media_dest: Option<String>,
 ) -> Result<crate::wanpack::RestoreOutcome, String> {
     let cache = state.cache_dir.clone();
     drop(state);
@@ -1517,10 +1527,12 @@ pub async fn wanpack_restore_live(
         let progress = |stage: &str| {
             let _ = app2.emit("wanpack://progress", stage.to_string());
         };
-        crate::wanpack::restore_to_pending_with_progress(
+        let media_path = media_dest.as_deref().filter(|s| !s.trim().is_empty()).map(Path::new);
+        crate::wanpack::restore_to_pending_with_media_progress(
             Path::new(&pack),
             &cache,
             &remap,
+            media_path,
             dry_run,
             &progress,
         )

@@ -308,6 +308,14 @@ export interface WanpackFile {
   sha256: string;
 }
 
+export interface WanpackMediaEntry {
+  mediaId: number;
+  zipPath: string;
+  origPath: string;
+  bytes: number;
+  sha256: string;
+}
+
 export interface WanpackManifest {
   wanpackVersion: number;
   appVersion: string;
@@ -316,6 +324,9 @@ export interface WanpackManifest {
   stats: WanpackStats;
   sources: WanpackSource[];
   files: WanpackFile[];
+  includesMedia?: boolean;
+  mediaBytes?: number;
+  mediaEntries?: WanpackMediaEntry[];
 }
 
 export interface WanpackPlan {
@@ -324,6 +335,10 @@ export interface WanpackPlan {
   stats: WanpackStats;
   sources: WanpackSource[];
   blocked: string[];
+  withMedia: boolean;
+  mediaCount: number;
+  mediaBytes: number;
+  missingMedia: number;
 }
 
 export interface WanpackOutcome {
@@ -332,6 +347,10 @@ export interface WanpackOutcome {
   dbBytes: number;
   stats: WanpackStats;
   sha256: string;
+  withMedia: boolean;
+  mediaPacked: number;
+  mediaBytes: number;
+  mediaSkipped: number;
 }
 
 export interface WanpackRestoreOutcome {
@@ -340,6 +359,9 @@ export interface WanpackRestoreOutcome {
   mediaRewritten: number;
   sourcesRewritten: number;
   mediaUnmapped: number;
+  mediaExtracted: number;
+  mediaExtractBytes: number;
+  dryRun: boolean;
 }
 
 export interface WanpackRemap {
@@ -355,14 +377,21 @@ export interface WanpackSwapReport {
 }
 
 export const api = {
-  wanpackPlan: (dest: string) => invoke<WanpackPlan>("wanpack_plan", { dest }),
-  wanpackPack: (dest: string, dryRun = false, overwrite = false) =>
-    invoke<WanpackOutcome>("wanpack_pack", { dest, dryRun, overwrite }),
+  wanpackPlan: (dest: string, withMedia = false) =>
+    invoke<WanpackPlan>("wanpack_plan", { dest, withMedia }),
+  wanpackPack: (dest: string, dryRun = false, overwrite = false, withMedia = false) =>
+    invoke<WanpackOutcome>("wanpack_pack", { dest, dryRun, overwrite, withMedia }),
   wanpackInspect: (pack: string) => invoke<WanpackManifest>("wanpack_inspect", { pack }),
-  wanpackRestore: (pack: string, dest: string, remap: WanpackRemap[], dryRun = false, overwrite = false) =>
-    invoke<WanpackRestoreOutcome>("wanpack_restore", { pack, dest, remap, dryRun, overwrite }),
-  wanpackRestoreLive: (pack: string, remap: WanpackRemap[], dryRun = false) =>
-    invoke<WanpackRestoreOutcome>("wanpack_restore_live", { pack, remap, dryRun }),
+  wanpackRestore: (
+    pack: string,
+    dest: string,
+    remap: WanpackRemap[],
+    dryRun = false,
+    overwrite = false,
+    mediaDest?: string,
+  ) => invoke<WanpackRestoreOutcome>("wanpack_restore", { pack, dest, remap, dryRun, overwrite, mediaDest }),
+  wanpackRestoreLive: (pack: string, remap: WanpackRemap[], dryRun = false, mediaDest?: string) =>
+    invoke<WanpackRestoreOutcome>("wanpack_restore_live", { pack, remap, dryRun, mediaDest }),
   wanpackLastSwap: () => invoke<WanpackSwapReport | null>("wanpack_last_swap"),
   restartApp: () => invoke<void>("restart_app"),
   importFolder: (path: string, kind: "folder" | "qq", label: string) =>
