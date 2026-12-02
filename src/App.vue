@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import {
-  api, fmtBytes, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
+  api, fmtBytes, type AlbumItem, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
 } from "./api";
 import EmptyState from "./components/EmptyState.vue";
 import PhotoGrid from "./components/PhotoGrid.vue";
@@ -38,6 +38,8 @@ const dir = ref<"asc" | "desc">("desc");
 const dupOnly = ref(false);
 const tags = ref<TagItem[]>([]);
 const tagFilter = ref<TagItem | null>(null);
+const albums = ref<AlbumItem[]>([]);
+const albumFilter = ref<AlbumItem | null>(null);
 const loading = ref(false);
 
 // —— 选择与灯箱 ——
@@ -142,15 +144,21 @@ async function refresh() {
       dir: dir.value,
       dupOnly: dupOnly.value || undefined,
       tagId: tagFilter.value?.id,
+      albumId: albumFilter.value?.id,
       limit: 500,
     });
     items.value = r.items;
     total.value = r.total;
     stats.value = await api.stats();
     tags.value = await api.listTags();
+    albums.value = await api.listAlbums();
     if (tagFilter.value) {
       const updated = tags.value.find((t) => t.id === tagFilter.value?.id) ?? null;
       tagFilter.value = updated;
+    }
+    if (albumFilter.value) {
+      const updated = albums.value.find((a) => a.id === albumFilter.value?.id) ?? null;
+      albumFilter.value = updated;
     }
     refreshSuggestionCount();
     loadError.value = "";
@@ -246,10 +254,11 @@ function setFilter(f: Filter) {
   refresh();
 }
 
-// 空结果的一条出路：把「筛选 / 标签 / 只看重复」全部复位
+// 空结果的一条出路：把「筛选 / 标签 / 精选集 / 只看重复」全部复位
 function resetFilters() {
   filter.value = "all";
   tagFilter.value = null;
+  albumFilter.value = null;
   dupOnly.value = false;
   selection.value = new Set();
   refresh();
@@ -261,7 +270,37 @@ function setTagFilter(t: TagItem | null) {
   refresh();
 }
 
+function setAlbumFilter(a: AlbumItem | null) {
+  albumFilter.value = a;
+  selection.value = new Set();
+  if (a && view.value !== "grid") setView("grid");
+  refresh();
+}
+
+function browseAlbumInGrid(a: AlbumItem) {
+  showSmart.value = false;
+  setAlbumFilter(a);
+}
+
+async function removeSelectionFromCurrentAlbum() {
+  const cur = albumFilter.value;
+  const ids = selectedIds.value;
+  if (!cur || !ids.length) return;
+  try {
+    const n = await api.removeFromAlbum(cur.id, ids);
+    selection.value = new Set();
+    showToast(
+      n > 0 ? `已从「${cur.name}」移出 ${n} 张（原图与挑选结果保留）` : `选中的照片不在「${cur.name}」里`,
+      0,
+    );
+    await refresh();
+  } catch (e) {
+    showToast(`移出失败：${errText(e)}`, 0);
+  }
+}
+
 const activeTags = computed(() => tags.value.filter((t) => t.count > 0));
+const activeAlbums = computed(() => albums.value.filter((a) => a.count > 0));
 
 function filterByTagName(name: string) {
   const found = tags.value.find((t) => t.name === name);
@@ -536,7 +575,12 @@ const commands = computed<Cmd[]>(() => {
     { id: "wanpack-out", group: "导入与分析", label: "打包整库…", hint: "生成 .wanpack", run: () => (showWanpack.value = "pack") },
     { id: "wanpack-in", group: "导入与分析", label: "从整库包恢复…", hint: "选 .wanpack", run: () => (showWanpack.value = "restore") },
     { id: "time", group: "整理", label: "修正拍摄时间…", hint: sel.length ? `${sel.length} 张` : "", run: () => (showTimeModal.value = true) },
-    { id: "album", group: "整理", label: "加入精选集…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showAlbum.value = true; } },
+    { id: "album", group: "整理", label: "加入 / 移出精选集…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showAlbum.value = true; } },
+    ...(albumFilter.value && sel.length
+      ? [{ id: "album-remove-cur", group: "整理", label: `从「${albumFilter.value.name}」移出所选`, hint: `${sel.length} 张`, run: removeSelectionFromCurrentAlbum } as Cmd]
+      : []),
+    ...albums.value.map<Cmd>((a) => ({ id: `album-${a.id}`, group: "整理·精选集", label: `只看精选集「${a.name}」`, hint: `${a.count} 张`, run: () => setAlbumFilter(a) })),
+    ...(albumFilter.value ? [{ id: "album-clear", group: "整理·精选集", label: "清除精选集筛选", run: () => setAlbumFilter(null) } as Cmd] : []),
     { id: "tag", group: "整理", label: "打标签…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showTag.value = true; } },
     ...tags.value.map<Cmd>((t) => ({ id: `tag-${t.id}`, group: "整理·标签", label: `只看标签「${t.name}」`, hint: `${t.count} 张`, run: () => setTagFilter(t) })),
     ...(tagFilter.value ? [{ id: "tag-clear", group: "整理·标签", label: "清除标签筛选", run: () => setTagFilter(null) } as Cmd] : []),
@@ -776,31 +820,60 @@ function topbarLeave() {
       <button class="ghost" @click="refresh()">重试</button>
     </div>
 
-    <!-- 网格视图常驻筛选条（标签等） -->
+    <!-- 网格视图常驻筛选条（精选集 + 标签） -->
     <div
       class="subbar"
-      v-if="hasLibrary && view === 'grid' && (activeTags.length > 0 || tagFilter)"
+      v-if="hasLibrary && view === 'grid' && (activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
       role="region"
-      aria-label="标签筛选"
+      aria-label="精选集与标签筛选"
     >
-      <span class="subbar-label"><Icon name="tag" :size="12" /> 标签</span>
-      <button
-        type="button"
-        class="subchip"
-        :class="{ on: !tagFilter }"
-        @click="setTagFilter(null)"
-      >全部</button>
-      <button
-        v-for="t in activeTags"
-        :key="t.id"
-        type="button"
-        class="subchip"
-        :class="{ on: tagFilter?.id === t.id }"
-        @click="setTagFilter(tagFilter?.id === t.id ? null : t)"
-      >
-        <span>#{{ t.name }}</span>
-        <em>{{ t.count }}</em>
-      </button>
+      <template v-if="activeAlbums.length > 0 || albumFilter">
+        <span class="subbar-label"><Icon name="layers" :size="12" /> 精选集</span>
+        <button
+          type="button"
+          class="subchip"
+          :class="{ on: !albumFilter }"
+          @click="setAlbumFilter(null)"
+        >全部</button>
+        <button
+          v-for="a in activeAlbums"
+          :key="a.id"
+          type="button"
+          class="subchip"
+          :class="{ on: albumFilter?.id === a.id }"
+          @click="setAlbumFilter(albumFilter?.id === a.id ? null : a)"
+        >
+          <span>{{ a.name }}</span>
+          <em>{{ a.count }}</em>
+        </button>
+      </template>
+
+      <span
+        v-if="(activeAlbums.length > 0 || albumFilter) && (activeTags.length > 0 || tagFilter)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
+      <template v-if="activeTags.length > 0 || tagFilter">
+        <span class="subbar-label"><Icon name="tag" :size="12" /> 标签</span>
+        <button
+          type="button"
+          class="subchip"
+          :class="{ on: !tagFilter }"
+          @click="setTagFilter(null)"
+        >全部</button>
+        <button
+          v-for="t in activeTags"
+          :key="t.id"
+          type="button"
+          class="subchip"
+          :class="{ on: tagFilter?.id === t.id }"
+          @click="setTagFilter(tagFilter?.id === t.id ? null : t)"
+        >
+          <span>#{{ t.name }}</span>
+          <em>{{ t.count }}</em>
+        </button>
+      </template>
     </div>
 
     <!-- 主区域 -->
@@ -848,6 +921,12 @@ function topbarLeave() {
           <span class="sep"></span>
           <button @click="showTimeModal = true"><Icon name="time" :size="13" /> 修正时间</button>
           <button @click="showAlbum = true"><Icon name="layers" :size="13" /> 入册</button>
+          <button
+            v-if="albumFilter"
+            class="negative"
+            :title="`从精选集「${albumFilter.name}」移出所选（不删原图）`"
+            @click="removeSelectionFromCurrentAlbum"
+          >移出本册</button>
           <button @click="showTag = true"><Icon name="tag" :size="13" /> 标签</button>
           <button @click="showExport = true"><Icon name="export" :size="13" /> 导出</button>
           <button class="ghost" @click="clearSelection">取消</button>
@@ -860,6 +939,10 @@ function topbarLeave() {
           <span class="r">淘汰 <b>{{ stats?.rejects ?? 0 }}</b></span>
           <span>未处理 <b>{{ stats?.unreviewed ?? 0 }}</b></span>
           <span v-if="(stats?.dupGroups ?? 0) > 0">重复组 <b>{{ stats?.dupGroups ?? 0 }}</b></span>
+          <button v-if="albumFilter" class="tagchip" :aria-label="`清除精选集筛选${albumFilter.name}`" @click="setAlbumFilter(null)">
+            <Icon name="layers" :size="12" /> {{ albumFilter.name }} · {{ albumFilter.count }}
+            <Icon name="x" :size="11" />
+          </button>
           <button v-if="tagFilter" class="tagchip" :aria-label="`清除标签筛选${tagFilter.name}`" @click="setTagFilter(null)">
             <Icon name="tag" :size="12" /> {{ tagFilter.name }} · {{ tagFilter.count }}
             <Icon name="x" :size="11" />
@@ -937,7 +1020,7 @@ function topbarLeave() {
     />
 
     <!-- 智能精选 -->
-    <SmartPanel v-if="showSmart" @close="showSmart = false" @refresh="refresh" @select="onSmartSelect" />
+    <SmartPanel v-if="showSmart" @close="showSmart = false" @refresh="refresh" @select="onSmartSelect" @browse-album="browseAlbumInGrid" />
 
     <!-- 家人面板 -->
     <FamilyPanel

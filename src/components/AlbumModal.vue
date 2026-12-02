@@ -63,14 +63,35 @@ async function add() {
   }
 }
 
+async function remove() {
+  if (picked.value === null || busy.value) return;
+  const album = albums.value.find((a) => a.id === picked.value);
+  busy.value = true;
+  error.value = "";
+  try {
+    const n = await api.removeFromAlbum(picked.value, props.ids);
+    emit(
+      "applied",
+      n > 0
+        ? `已从「${album?.name ?? "精选集"}」移出 ${n} 张（原图与挑选结果保留）`
+        : `选中的照片不在「${album?.name ?? "精选集"}」里`,
+    );
+    emit("close");
+  } catch (e) {
+    error.value = errText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
 onMounted(load);
 </script>
 
 <template>
-  <div class="modal-mask" @click.self="emit('close')">
+  <div class="modal-mask" @mousedown.self="emit('close')">
     <div class="modal album-modal" role="dialog" aria-modal="true" aria-labelledby="album-title">
       <header>
-        <h2 id="album-title">加入精选集</h2>
+        <h2 id="album-title">管理精选集</h2>
         <span class="count">{{ props.ids.length }} 张</span>
         <button class="icon-btn close" aria-label="关闭" @click="emit('close')">
           <Icon name="x" :size="14" />
@@ -112,6 +133,14 @@ onMounted(load);
 
       <footer>
         <button class="ghost" @click="emit('close')">取消</button>
+        <button
+          class="negative"
+          :disabled="picked === null || busy || !props.ids.length"
+          title="仅从该精选集移除收录关系，不删原图"
+          @click="remove"
+        >
+          移出所选
+        </button>
         <button
           class="primary"
           :disabled="picked === null || busy || !props.ids.length"

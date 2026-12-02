@@ -322,6 +322,10 @@ export function installDevMock(): void {
       const members = tagMembers.get(tagNames[tagIdIndex(q.tagId)] ?? "");
       out = out.filter((m) => members?.has(m.id));
     }
+    if (q.albumId) {
+      const members = albumMembers.get(q.albumId);
+      out = out.filter((m) => members?.has(m.id));
+    }
     const dir = q.dir === "asc" ? 1 : -1;
     const sort = q.sort ?? "added";
     out = [...out].sort((a, b) => {
@@ -382,7 +386,10 @@ export function installDevMock(): void {
     { id: 1, name: "周岁", count: 0, createdAt: 0 },
     { id: 2, name: "每周一张", count: 0, createdAt: 0 },
   ];
-  const albumMembers = new Map<number, Set<number>>();
+  const albumMembers = new Map<number, Set<number>>([
+    [1, new Set(items.filter((m) => m.id % 11 === 0).map((m) => m.id))],
+    [2, new Set(items.filter((m) => m.id % 15 === 0).map((m) => m.id))],
+  ]);
   api.listAlbums = async () =>
     albums.map((a) => ({ ...a, count: albumMembers.get(a.id)?.size ?? a.count }));
   api.createAlbum = async (name, ids) => {

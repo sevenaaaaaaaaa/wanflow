@@ -381,6 +381,7 @@ export const api = {
     dir?: string;
     dupOnly?: boolean;
     tagId?: number;
+    albumId?: number;
     offset?: number;
     limit?: number;
   }) => invoke<ListResult>("list_media", { query }),

@@ -5,7 +5,12 @@ import { api, fmtTime, thumbUrl, type AlbumItem, type AiStatus, type ScoredMedia
 import { errText } from "../errors";
 import { askConfirm } from "../confirm";
 
-const emit = defineEmits<{ close: []; refresh: []; select: [ids: number[]] }>();
+const emit = defineEmits<{
+  close: [];
+  refresh: [];
+  select: [ids: number[]];
+  browseAlbum: [album: AlbumItem];
+}>();
 
 // 面板里的结果以前只能看（点开一张大图就没了）。
 // 现在整批送进主网格的选区，接着就能用底部动作栏批量标记 / 打标签 / 导出。
@@ -70,7 +75,7 @@ const agentBusy = ref(false);
 
 // 精选集
 const albums = ref<AlbumItem[]>([]);
-const openAlbum = ref<{ name: string; items: ScoredMedia[] } | null>(null);
+const openAlbum = ref<{ album: AlbumItem; name: string; items: ScoredMedia[] } | null>(null);
 
 async function refreshStatus() {
   status.value = await api.clipStatus();
@@ -185,7 +190,7 @@ async function doAgent() {
 
 async function openAlbumDetail(a: AlbumItem) {
   const items = await api.albumMedia(a.id);
-  openAlbum.value = { name: a.name, items };
+  openAlbum.value = { album: a, name: a.name, items };
 }
 
 async function removeAlbum(id: number) {
@@ -358,6 +363,7 @@ async function removeAlbum(id: number) {
             <span class="hint">{{ a.count }} 张</span>
             <span class="hint">{{ fmtTime(a.createdAt) }}</span>
             <span class="spacer"></span>
+            <button style="padding: var(--sp-4) var(--sp-10)" @click="emit('browseAlbum', a)">网格浏览</button>
             <button style="padding: var(--sp-4) var(--sp-10)" @click="openAlbumDetail(a)">查看</button>
             <button class="danger" style="padding: var(--sp-4) var(--sp-10)" @click="removeAlbum(a.id)">删除精选集</button>
           </div>
@@ -369,6 +375,7 @@ async function removeAlbum(id: number) {
         <header>
           <b>{{ openAlbum.name }}</b> · {{ openAlbum.items.length }} 张
           <span class="spacer"></span>
+          <button @click="emit('browseAlbum', openAlbum.album)">在网格中浏览</button>
           <button @click="toSelection(openAlbum.items)">加入选区（{{ openAlbum.items.length }} 张）</button>
           <button @click="openAlbum = null">收起</button>
         </header>

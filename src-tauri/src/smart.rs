@@ -461,7 +461,7 @@ pub fn create_album(
 }
 
 
-fn add_to_album_conn(conn: &mut Connection, album_id: i64, ids: &[i64]) -> Result<usize, String> {
+pub(crate) fn add_to_album_conn(conn: &mut Connection, album_id: i64, ids: &[i64]) -> Result<usize, String> {
     if ids.is_empty() {
         return Err("先选中照片".into());
     }
@@ -489,7 +489,7 @@ fn add_to_album_conn(conn: &mut Connection, album_id: i64, ids: &[i64]) -> Resul
     Ok(added)
 }
 
-fn remove_from_album_conn(conn: &mut Connection, album_id: i64, ids: &[i64]) -> Result<usize, String> {
+pub(crate) fn remove_from_album_conn(conn: &mut Connection, album_id: i64, ids: &[i64]) -> Result<usize, String> {
     if ids.is_empty() {
         return Err("先选中照片".into());
     }

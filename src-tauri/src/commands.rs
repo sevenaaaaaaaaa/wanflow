@@ -557,6 +557,8 @@ pub struct ListQuery {
     pub dup_only: Option<bool>,
     /// 只看带这个标签的照片（v0.3 批量属性）
     pub tag_id: Option<i64>,
+    /// 只看某本精选集里的照片（v0.3 按相册视图浏览）
+    pub album_id: Option<i64>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
 }
@@ -619,6 +621,11 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
     if let Some(tag) = query.tag_id {
         where_clauses.push(format!(
             "EXISTS (SELECT 1 FROM tag_members tm WHERE tm.media_id = m.id AND tm.tag_id = {tag})"
+        ));
+    }
+    if let Some(album) = query.album_id {
+        where_clauses.push(format!(
+            "EXISTS (SELECT 1 FROM album_members am WHERE am.media_id = m.id AND am.album_id = {album})"
         ));
     }
     let where_sql = where_clauses.join(" AND ");
@@ -1684,6 +1691,7 @@ mod guard_tests {
                 dir: None,
                 dup_only: None,
                 tag_id: None,
+                album_id: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1704,6 +1712,7 @@ mod guard_tests {
                 dir: None,
                 dup_only: None,
                 tag_id: None,
+                album_id: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1711,5 +1720,59 @@ mod guard_tests {
         .unwrap();
         let target2 = res2.items.iter().find(|it| it.id == id).unwrap();
         assert_eq!(target2.tags, vec!["春天".to_string()]);
+    }
+
+    #[test]
+    fn list_media_filters_by_album_and_reflects_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert!(ids.len() >= 2);
+        let pick = vec![ids[0], ids[1]];
+
+        conn.execute("INSERT INTO albums(name, created_at) VALUES ('周岁', 0)", [])
+            .unwrap();
+        let album_id = conn.last_insert_rowid();
+        crate::smart::add_to_album_conn(&mut conn, album_id, &pick).unwrap();
+
+        let in_album = list_media_conn(
+            &conn,
+            &ListQuery {
+                decision: None,
+                sort: None,
+                dir: None,
+                dup_only: None,
+                tag_id: None,
+                album_id: Some(album_id),
+                offset: None,
+                limit: Some(50),
+            },
+        )
+        .unwrap();
+        assert_eq!(in_album.total, 2);
+        assert_eq!(in_album.items.len(), 2);
+
+        let removed = crate::smart::remove_from_album_conn(&mut conn, album_id, &[pick[0]]).unwrap();
+        assert_eq!(removed, 1);
+
+        let after = list_media_conn(
+            &conn,
+            &ListQuery {
+                decision: None,
+                sort: None,
+                dir: None,
+                dup_only: None,
+                tag_id: None,
+                album_id: Some(album_id),
+                offset: None,
+                limit: Some(50),
+            },
+        )
+        .unwrap();
+        assert_eq!(after.total, 1);
+        assert_eq!(after.items[0].id, pick[1]);
     }
 }
