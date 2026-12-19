@@ -9,6 +9,7 @@ mod family;
 mod chat;
 mod meta;
 pub mod migrations;
+mod projects;
 pub mod phash;
 mod quality;
 pub mod quality_onnx;
@@ -134,6 +135,12 @@ pub fn run() {
             smart::add_to_album,
             smart::remove_from_album,
             smart::delete_album,
+            projects::list_projects,
+            projects::create_project,
+            projects::update_project,
+            projects::delete_project,
+            projects::add_to_project,
+            projects::remove_from_project,
             tags::tag_list,
             tags::tag_assign,
             export::export_preview,

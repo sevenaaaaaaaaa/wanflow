@@ -205,6 +205,25 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_carriers_media ON carriers(media_id);
         CREATE INDEX IF NOT EXISTS idx_carriers_source ON carriers(source_id);
 
+        -- 项目容器：manual = 手工收进的照片；smart = 保存的筛选条件（query_json 自动汇总）
+        CREATE TABLE IF NOT EXISTS projects(
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            note TEXT,
+            kind TEXT NOT NULL DEFAULT 'manual',
+            query_json TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS project_members(
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            media_id INTEGER NOT NULL REFERENCES media(id),
+            added_at INTEGER NOT NULL,
+            PRIMARY KEY (project_id, media_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_members_media ON project_members(media_id);
+
         CREATE TABLE IF NOT EXISTS schema_migrations(
             name TEXT PRIMARY KEY,
             applied_at INTEGER NOT NULL

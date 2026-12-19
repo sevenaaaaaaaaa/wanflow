@@ -675,6 +675,8 @@ pub struct ListQuery {
     pub source_id: Option<i64>,
     /// 只看某台设备导入的照片（media.device_id 或 carriers.device_id）
     pub device_id: Option<i64>,
+    /// 只看某个项目/智能项目：手工项目按成员，智能项目展开保存的筛选条件
+    pub project_id: Option<i64>,
     /// 折叠同一素材的多个副本：每个 asset 只返回一条（默认关闭，行为不变）
     #[serde(default)]
     pub collapse_duplicates: Option<bool>,
@@ -734,42 +736,68 @@ pub fn list_media(state: State<'_, AppState>, query: ListQuery) -> Result<ListRe
     list_media_conn(&conn, &query).map_err(|e| e.to_string())
 }
 
-fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<ListResult> {
-    let mut where_clauses = vec!["1=1".to_string()];
-    match query.decision.as_deref() {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_media_filters(
+    where_clauses: &mut Vec<String>,
+    decision: Option<&str>,
+    dup_only: bool,
+    tag_id: Option<i64>,
+    album_id: Option<i64>,
+    person_id: Option<i64>,
+    source_id: Option<i64>,
+    device_id: Option<i64>,
+) {
+    match decision {
         Some("unreviewed") => where_clauses.push("vd.decision IS NULL".into()),
         Some(d @ ("keep" | "reject" | "pending")) => {
             where_clauses.push(format!("vd.decision = '{d}'"));
         }
         _ => {}
     }
-    if query.dup_only.unwrap_or(false) {
+    if dup_only {
         where_clauses.push("m.dup_group IS NOT NULL".into());
     }
-    if let Some(tag) = query.tag_id {
+    if let Some(tag) = tag_id {
         where_clauses.push(format!(
             "EXISTS (SELECT 1 FROM tag_members tm WHERE tm.media_id = m.id AND tm.tag_id = {tag})"
         ));
     }
-    if let Some(album) = query.album_id {
+    if let Some(album) = album_id {
         where_clauses.push(format!(
             "EXISTS (SELECT 1 FROM album_members am WHERE am.media_id = m.id AND am.album_id = {album})"
         ));
     }
-    if let Some(person) = query.person_id {
+    if let Some(person) = person_id {
         where_clauses.push(format!(
             "EXISTS (SELECT 1 FROM faces f WHERE f.media_id = m.id AND f.person_id = {person})"
         ));
     }
-    if let Some(source) = query.source_id {
+    if let Some(source) = source_id {
         where_clauses.push(format!(
             "(m.source_id = {source} OR EXISTS (SELECT 1 FROM carriers c WHERE c.media_id = m.id AND c.source_id = {source}))"
         ));
     }
-    if let Some(device) = query.device_id {
+    if let Some(device) = device_id {
         where_clauses.push(format!(
             "(m.device_id = {device} OR EXISTS (SELECT 1 FROM carriers c WHERE c.media_id = m.id AND c.device_id = {device}))"
         ));
+    }
+}
+
+pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<ListResult> {
+    let mut where_clauses = vec!["1=1".to_string()];
+    push_media_filters(
+        &mut where_clauses,
+        query.decision.as_deref(),
+        query.dup_only.unwrap_or(false),
+        query.tag_id,
+        query.album_id,
+        query.person_id,
+        query.source_id,
+        query.device_id,
+    );
+    if let Some(project_id) = query.project_id {
+        where_clauses.extend(crate::projects::project_where_clauses(conn, project_id)?);
     }
     let where_sql = where_clauses.join(" AND ");
 
@@ -2118,6 +2146,7 @@ mod guard_tests {
                 person_id: None,
                 source_id: None,
                 device_id: None,
+                project_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2143,6 +2172,7 @@ mod guard_tests {
                 person_id: None,
                 source_id: None,
                 device_id: None,
+                project_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2181,6 +2211,7 @@ mod guard_tests {
                 person_id: None,
                 source_id: None,
                 device_id: None,
+                project_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2205,6 +2236,7 @@ mod guard_tests {
                 person_id: None,
                 source_id: None,
                 device_id: None,
+                project_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2270,6 +2302,7 @@ mod guard_tests {
                 person_id: None,
                 source_id: None,
                 device_id: None,
+                project_id: None,
                 collapse_duplicates: Some(true),
                 offset: None,
                 limit: Some(50),
@@ -2335,6 +2368,7 @@ mod guard_tests {
             person_id: person,
             source_id: source,
             device_id: None,
+            project_id: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),

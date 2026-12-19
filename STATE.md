@@ -9,7 +9,7 @@
 
 **v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
 
-**v0.3.1 进行中（未发版）**：设计稿 `docs/PLAN-v0.3.1-asset-pool.md`（`1dc8900`）；**1A 数据模型与迁移已完成**（`6168b1e`）；**1B SourceProvider 抽象与导入收口已完成**（`007a4b1`）；已真机冒烟 1B。**1C 资产视图最小可用已完成**（`c41c258`：`collapseDuplicates` 折叠视图 + `assetCarriers` 副本来源面板，Dock 开关默认关）。**第 2 步首片**：`list_media` 新增 `person_id` / `source_id` / `device_id` 筛选（来源/设备匹配 media 或 carriers，可与折叠叠加）；设备管理（新建、改名、归属家人、来源改绑设备，事务同步 sources/carriers/media）；`FamilyPanel` / `ImportModal`「看照片」联动网格筛选条；`family_remove` 删除家人前清空设备归属避免 FK 失败。`cargo test` **114 passed / 0 failed / 2 ignored**；`typecheck` / `lint` / `build` 通过。下一步：真机验收人物/来源/设备筛选与设备管理；继续第 2 步其余项（Photos 完整元数据、项目/智能项目容器、WebDAV/NAS 远端引用式）。
+**v0.3.1 进行中（未发版）**：设计稿 `docs/PLAN-v0.3.1-asset-pool.md`（`1dc8900`）；**1A 数据模型与迁移已完成**（`6168b1e`）；**1B SourceProvider 抽象与导入收口已完成**（`007a4b1`）；已真机冒烟 1B。**1C 资产视图最小可用已完成**（`c41c258`：`collapseDuplicates` 折叠视图 + `assetCarriers` 副本来源面板，Dock 开关默认关）。**第 2 步首片**（`5199b6f`）：`list_media` 新增 `person_id` / `source_id` / `device_id` 筛选；设备管理（新建、改名、归属家人、来源改绑设备）；`FamilyPanel` / `ImportModal`「看照片」联动网格筛选条；`family_remove` 删除家人前清空设备归属。**第 2 批 · 项目/智能项目容器**：新增 `projects` / `project_members` 表与 `projects` 模块（列表/新建/改名/删除/加入/移出）；手工项目按成员汇总，智能项目保存筛选条件（`ProjectQuery`）随决策/人物/标签等变化自动计数；`ListQuery.project_id` 支持按项目浏览（与折叠/其它筛选可叠加）；前端新增 `ProjectModal`、顶栏「项目」入口、筛选条 chip、Dock「项目」按钮、命令面板项，以及「把当前筛选存成智能项目」。`cargo test` **116 passed / 0 failed / 2 ignored**；`typecheck` / `lint` / `build` 通过。下一步：真机验收项目容器与筛选/设备管理；继续第 2 步其余项（Photos 完整元数据、WebDAV/NAS 远端引用式）。
 
 **v0.2.8（2026-11-23）· 可用性清理第三波**：智能面板结果可直接「加入选区」（语义搜索 / 智能精选 / 对话选片 / 精选集详情四处）；历史抽屉逐条撤销（新增 `undo_to`：点哪条撤到哪条之前，点已撤销的重做到那条），并修掉「智能初筛」撤销后建议不回 pending 的真 bug；网格 Shift+方向键 / Shift+点击 / Esc 改成区间替换（能缩能清），补 `role=listbox` + `aria-activedescendant`，P/X/U/星级有选区时作用于整个选区。`cargo test` 88 passed / 0 failed / 2 ignored；dmg `WanFlow_0.2.8_aarch64.dmg` 17.17 MiB。
 
@@ -31,7 +31,7 @@
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
-| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿 `1dc8900`；1A `6168b1e`；1B `007a4b1` + 真机冒烟；1C `c41c258`（折叠副本 + 副本来源面板）；**第 2 步首片**：人物/来源/设备筛选 + 多设备管理（新建/改名/归属/改绑）已实现并通过 114 项 Rust 测试与前端检查 | 真机验收新筛选与设备管理；跨副本决策/标签/相册合并需单列 dry-run 方案；继续第 2 步 Photos 元数据 / 项目容器 / 远端引用式 | Claude Code（2026-12-19） |
+| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿 `1dc8900`；1A `6168b1e`；1B `007a4b1` + 真机冒烟；1C `c41c258`；第 2 步首片 `5199b6f`（人物/来源/设备筛选 + 多设备管理）；**第 2 批**：项目/智能项目容器（`projects`/`project_members`、`ProjectQuery`、`ListQuery.project_id`、`ProjectModal`）通过 116 项 Rust 测试与前端检查 | 真机验收新项目容器与筛选/设备管理；跨副本决策/标签/相册合并需单列 dry-run 方案；继续第 2 步 Photos 元数据 / 远端引用式 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
 | 入口与上手引导 | 3ab32be 已提交，等用户试用反馈 | 首次运行 tour 在真实库（无 `?empty`）下是否还会被已有 localStorage 跳过 | DSH / lead |
 | 故事线视觉语言 | d5e19d2 相纸/暗房版已提交，等用户试用 | 截图用的是 DEV SVG 样片；真实照片下纸面白平衡、照片密度、颗粒强度还要再校 | DSH / lead |
@@ -84,6 +84,9 @@
 
 | 日期 | 做了什么 | 回滚方式 |
 |---|---|---|
+| 2026-12-19 | `feat`: 项目/智能项目容器（手工项目 + 保存筛选自动汇总，项目浏览与筛选条） | `git revert <本次提交>`（只删项目表数据，不影响原图/决策；旧库无需迁移） |
+| 2026-12-19 | `feat`: 人物/来源/设备筛选与多设备管理（v0.3.1 第 2 步首片）— `5199b6f` | `git revert 5199b6f` |
+| 2026-12-19 | `feat`: 资产视图最小可用（v0.3.1 1C）— `c41c258` | `git revert c41c258` |
 | 2026-12-02 | `feat`: P2 体验打磨（去术语文案、故事线常驻导入、精选册整页查看与移出）— `0b50853` | `git revert 0b50853` |
 | 2026-12-02 | `feat`: 接入本地 ONNX 美学质量模型（NIMA/IQA 离线融合评分与纯 CV 回退）— `c76a514` | `git revert c76a514` |
 | 2026-12-02 | `feat`: `.wanpack` 二期支持 `--with-media` 流式打包解包与恢复预览 — `f6dceb9` | `git revert f6dceb9` |

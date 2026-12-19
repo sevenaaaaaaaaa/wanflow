@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 2 批：项目 / 智能项目容器
+
+**做到哪**：
+- 数据模型（`db.rs` 启动时 `CREATE TABLE IF NOT EXISTS`，旧库自动补表，无破坏性迁移）：
+  - `projects(id, name, note, kind, manual|smart, query_json, created_at, updated_at)`；
+  - `project_members(project_id, media_id, added_at)`，主键 `(project_id, media_id)`。
+- 新增 `src-tauri/src/projects.rs`（`lib.rs` 注册命令）：
+  - `list_projects` / `create_project` / `update_project` / `delete_project` / `add_to_project` / `remove_from_project`；
+  - 手工项目按 `project_members` 汇总；智能项目把当前筛选保存为 `ProjectQuery`（`decision` / `dupOnly` / `tagId` / `albumId` / `personId` / `sourceId` / `deviceId`），`list_projects` 每次动态计算数量；
+  - `project_where_clauses` 展开供 `list_media` 使用；`ListQuery` 新增 `project_id`，与折叠、人物/来源/设备等筛选可叠加；
+  - 校验：项目名非空且 ≤80 字；智能项目至少一个筛选条件且 decision 合法；智能项目拒绝手工加入/移出；项目不存在/数据损坏返回恒假条件避免误显示全库；
+  - 单测 2 条：`manual_project_membership_filter_and_delete`、`smart_project_uses_saved_query_and_counts`。
+- `commands.rs`：抽出 `push_media_filters` 供 `ListQuery` 与 `ProjectQuery` 共用；`list_media_conn` 改为 `pub(crate)`。
+- 前端：
+  - `src/api.ts`：`ProjectQuery` / `ProjectItem`、`listMedia(projectId)`、项目 CRUD 与加入/移出方法。
+  - `src/components/ProjectModal.vue`：项目列表（手工/智能标签与数量）、选中后可打开/删除（二次确认）/加入所选/移出所选、新建手工项目（有选区时可一并收下）、行内改名、将当前筛选保存为智能项目（显示当前筛选摘要）。
+  - `src/App.vue`：顶栏「项目」入口、筛选条项目分组与 chip、Dock「项目」按钮与项目筛选 chip、命令面板「项目…」及按项目查看/清除；打开项目时清掉其它筛选，保证看到项目本身；`refresh` 先刷新项目列表并校验当前项目筛选。
+  - `Icon.vue` 新增 `project` / `edit` 线框图标；颜色全走 token。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**116 passed / 0 failed / 2 ignored**。
+- 本次改动 `.vue` 硬编码颜色检查：`✓ 本次改动无硬编码颜色`。
+- 未做真机 UI 点测（留待下一轮）。
+
+**回滚**：`git revert <本次提交 sha>`（新表为追加式；回滚后项目表残留不影响旧代码，原图/决策/标签/精选集完全不受影响）。
+
+**为什么停**：项目容器后端 + 前端闭环与单测完成；下一步可真机验收项目/智能项目、人物/来源/设备筛选与设备管理，再推进 Photos 完整元数据、WebDAV/NAS 远端引用式。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 2 步首片：人物/来源/设备筛选 + 多设备管理
 
 **做到哪**：

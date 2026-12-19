@@ -216,6 +216,26 @@ export interface AlbumItem {
   count: number;
   createdAt: number;
 }
+export interface ProjectQuery {
+  decision?: "unreviewed" | "keep" | "reject" | "pending" | null;
+  dupOnly?: boolean | null;
+  tagId?: number | null;
+  albumId?: number | null;
+  personId?: number | null;
+  sourceId?: number | null;
+  deviceId?: number | null;
+}
+
+export interface ProjectItem {
+  id: number;
+  name: string;
+  note: string | null;
+  kind: "manual" | "smart";
+  query: ProjectQuery | null;
+  count: number;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface TagItem {
   id: number;
@@ -483,6 +503,7 @@ export const api = {
     personId?: number;
     sourceId?: number;
     deviceId?: number;
+    projectId?: number;
     collapseDuplicates?: boolean;
     offset?: number;
     limit?: number;
@@ -527,6 +548,16 @@ export const api = {
   removeFromAlbum: (albumId: number, ids: number[]) =>
     invoke<number>("remove_from_album", { albumId, ids }),
   albumMedia: (id: number) => invoke<ScoredMedia[]>("album_media", { id }),
+  listProjects: () => invoke<ProjectItem[]>("list_projects"),
+  createProject: (name: string, note?: string | null, query?: ProjectQuery | null) =>
+    invoke<number>("create_project", { name, note: note ?? null, query: query ?? null }),
+  updateProject: (id: number, name: string, note?: string | null) =>
+    invoke<void>("update_project", { id, name, note: note ?? null }),
+  deleteProject: (id: number) => invoke<void>("delete_project", { id }),
+  addToProject: (projectId: number, ids: number[]) =>
+    invoke<number>("add_to_project", { projectId, ids }),
+  removeFromProject: (projectId: number, ids: number[]) =>
+    invoke<number>("remove_from_project", { projectId, ids }),
   familyIndexAll: () => invoke<void>("family_index_all"),
   familyClusters: () => invoke<ClusterItem[]>("family_clusters"),
   familyMembers: () => invoke<FamilyMember[]>("family_members"),

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import {
   api, fmtBytes, type AlbumItem, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
+  type ProjectItem, type ProjectQuery,
 } from "./api";
 import EmptyState from "./components/EmptyState.vue";
 import PhotoGrid from "./components/PhotoGrid.vue";
@@ -15,6 +16,7 @@ import ImportModal from "./components/ImportModal.vue";
 import SmartPanel from "./components/SmartPanel.vue";
 import FamilyPanel from "./components/FamilyPanel.vue";
 import AlbumModal from "./components/AlbumModal.vue";
+import ProjectModal from "./components/ProjectModal.vue";
 import TagModal from "./components/TagModal.vue";
 import Arena from "./components/Arena.vue";
 import ExportModal from "./components/ExportModal.vue";
@@ -41,6 +43,8 @@ const tags = ref<TagItem[]>([]);
 const tagFilter = ref<TagItem | null>(null);
 const albums = ref<AlbumItem[]>([]);
 const albumFilter = ref<AlbumItem | null>(null);
+const projects = ref<ProjectItem[]>([]);
+const projectFilter = ref<ProjectItem | null>(null);
 const personFilter = ref<{ id: number; name: string } | null>(null);
 const sourceFilter = ref<{ id: number; label: string } | null>(null);
 const deviceFilter = ref<{ id: number; name: string } | null>(null);
@@ -95,6 +99,7 @@ const showSmart = ref(false);
 const showFamily = ref(false);
 const showWanpack = ref<null | "pack" | "restore">(null);
 const showAlbum = ref(false);
+const showProject = ref(false);
 const showTag = ref(false);
 const suggestions = ref<SuggestionItem[]>([]);
 const arenaGroup = ref<number | null>(null);
@@ -142,6 +147,12 @@ const loadError = ref("");
 async function refresh() {
   loading.value = true;
   try {
+    const ps = await api.listProjects();
+    projects.value = ps;
+    if (projectFilter.value) {
+      const updated = ps.find((p) => p.id === projectFilter.value?.id) ?? null;
+      projectFilter.value = updated;
+    }
     const r = await api.listMedia({
       decision: filter.value === "all" ? undefined : filter.value,
       sort: sort.value,
@@ -153,6 +164,7 @@ async function refresh() {
       personId: personFilter.value?.id,
       sourceId: sourceFilter.value?.id,
       deviceId: deviceFilter.value?.id,
+      projectId: projectFilter.value?.id,
       limit: 500,
     });
     items.value = r.items;
@@ -278,6 +290,7 @@ function resetFilters() {
   personFilter.value = null;
   sourceFilter.value = null;
   deviceFilter.value = null;
+  projectFilter.value = null;
   dupOnly.value = false;
   selection.value = new Set();
   refresh();
@@ -337,6 +350,29 @@ function browseAlbumInGrid(a: AlbumItem) {
   setAlbumFilter(a);
 }
 
+function setProjectFilter(p: ProjectItem | null) {
+  projectFilter.value = p;
+  selection.value = new Set();
+  if (p && view.value !== "grid") setView("grid");
+  refresh();
+}
+
+// 打开项目时清掉其它筛选，保证看到的是项目本身；之后仍可再叠筛选。
+function browseProject(p: ProjectItem) {
+  showProject.value = false;
+  filter.value = "all";
+  dupOnly.value = false;
+  tagFilter.value = null;
+  albumFilter.value = null;
+  personFilter.value = null;
+  sourceFilter.value = null;
+  deviceFilter.value = null;
+  projectFilter.value = p;
+  selection.value = new Set();
+  if (view.value !== "grid") setView("grid");
+  refresh();
+}
+
 async function removeSelectionFromCurrentAlbum() {
   const cur = albumFilter.value;
   const ids = selectedIds.value;
@@ -356,6 +392,32 @@ async function removeSelectionFromCurrentAlbum() {
 
 const activeTags = computed(() => tags.value.filter((t) => t.count > 0));
 const activeAlbums = computed(() => albums.value.filter((a) => a.count > 0));
+const activeProjects = computed(() => projects.value.filter((p) => p.count > 0));
+
+const currentProjectQuery = computed<ProjectQuery | null>(() => {
+  const q: ProjectQuery = {};
+  if (filter.value !== "all") q.decision = filter.value;
+  if (dupOnly.value) q.dupOnly = true;
+  if (tagFilter.value) q.tagId = tagFilter.value.id;
+  if (albumFilter.value) q.albumId = albumFilter.value.id;
+  if (personFilter.value) q.personId = personFilter.value.id;
+  if (sourceFilter.value) q.sourceId = sourceFilter.value.id;
+  if (deviceFilter.value) q.deviceId = deviceFilter.value.id;
+  return Object.keys(q).length > 0 ? q : null;
+});
+const currentFilterLabel = computed(() => {
+  const parts: string[] = [];
+  if (filter.value !== "all") {
+    parts.push(FILTERS.find((f) => f.key === filter.value)?.label ?? filter.value);
+  }
+  if (dupOnly.value) parts.push("仅重复组");
+  if (personFilter.value) parts.push(`家人：${personFilter.value.name}`);
+  if (sourceFilter.value) parts.push(`来源：${sourceFilter.value.label}`);
+  if (deviceFilter.value) parts.push(`设备：${deviceFilter.value.name}`);
+  if (albumFilter.value) parts.push(`精选集：${albumFilter.value.name}`);
+  if (tagFilter.value) parts.push(`标签：#${tagFilter.value.name}`);
+  return parts.join(" · ") || "全部照片";
+});
 
 function filterByTagName(name: string) {
   const found = tags.value.find((t) => t.name === name);
@@ -540,6 +602,7 @@ function closeTop() {
   if (showExport.value) return (showExport.value = false);
   if (showTimeModal.value) return (showTimeModal.value = false);
   if (showAlbum.value) return (showAlbum.value = false);
+  if (showProject.value) return (showProject.value = false);
   if (showTag.value) return (showTag.value = false);
   if (showHistory.value) return (showHistory.value = false);
   if (showImport.value) return (showImport.value = false);
@@ -589,7 +652,7 @@ function onKey(e: KeyboardEvent) {
   const anyOverlay =
     paletteOpen.value || dupGroup.value !== null || arenaGroup.value !== null ||
     showSuggestions.value || showSmart.value || showImport.value || showExport.value ||
-    showTimeModal.value || showAlbum.value || showTag.value || showHistory.value || showWanpack.value !== null;
+    showTimeModal.value || showAlbum.value || showProject.value || showTag.value || showHistory.value || showWanpack.value !== null;
 
   if (e.key === "/" && !inLightbox && !anyOverlay) {
     e.preventDefault();
@@ -631,11 +694,14 @@ const commands = computed<Cmd[]>(() => {
     { id: "wanpack-in", group: "导入与分析", label: "从整库包恢复…", hint: "选 .wanpack", run: () => (showWanpack.value = "restore") },
     { id: "time", group: "整理", label: "修正拍摄时间…", hint: sel.length ? `${sel.length} 张` : "", run: () => (showTimeModal.value = true) },
     { id: "album", group: "整理", label: "加入 / 移出精选集…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showAlbum.value = true; } },
+    { id: "project", group: "整理", label: "项目…（新建 / 打开 / 加入）", hint: sel.length ? `${sel.length} 张` : "项目", run: () => (showProject.value = true) },
     ...(albumFilter.value && sel.length
       ? [{ id: "album-remove-cur", group: "整理", label: `从「${albumFilter.value.name}」移出所选`, hint: `${sel.length} 张`, run: removeSelectionFromCurrentAlbum } as Cmd]
       : []),
     ...albums.value.map<Cmd>((a) => ({ id: `album-${a.id}`, group: "整理·精选集", label: `只看精选集「${a.name}」`, hint: `${a.count} 张`, run: () => setAlbumFilter(a) })),
     ...(albumFilter.value ? [{ id: "album-clear", group: "整理·精选集", label: "清除精选集筛选", run: () => setAlbumFilter(null) } as Cmd] : []),
+    ...projects.value.map<Cmd>((p) => ({ id: `project-${p.id}`, group: "整理·项目", label: `只看项目「${p.name}」`, hint: `${p.count} 张`, run: () => browseProject(p) })),
+    ...(projectFilter.value ? [{ id: "project-clear", group: "整理·项目", label: "清除项目筛选", run: () => setProjectFilter(null) } as Cmd] : []),
     { id: "tag", group: "整理", label: "打标签…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showTag.value = true; } },
     ...tags.value.map<Cmd>((t) => ({ id: `tag-${t.id}`, group: "整理·标签", label: `只看标签「${t.name}」`, hint: `${t.count} 张`, run: () => setTagFilter(t) })),
     ...(tagFilter.value ? [{ id: "tag-clear", group: "整理·标签", label: "清除标签筛选", run: () => setTagFilter(null) } as Cmd] : []),
@@ -831,6 +897,9 @@ function topbarLeave() {
       <button class="ghost icon-only" aria-label="家人" @click="showFamily = true" title="家人：面孔聚类与按人筛选">
         <Icon name="users" />
       </button>
+      <button class="ghost icon-only" aria-label="项目" @click="showProject = true" title="项目：手工合集与智能筛选">
+        <Icon name="project" />
+      </button>
       <button class="primary icon-only" aria-label="导入照片或视频" @click="showImport = true" :disabled="scan.running" :title="scan.running ? '导入中…' : '导入照片/视频（⌘I）'">
         <Icon name="folder" />
       </button>
@@ -880,10 +949,37 @@ function topbarLeave() {
     <!-- 网格视图常驻筛选条（精选集 + 标签） -->
     <div
       class="subbar"
-      v-if="hasLibrary && view === 'grid' && (personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+      v-if="hasLibrary && view === 'grid' && (activeProjects.length > 0 || projectFilter || personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
       role="region"
-      aria-label="人物、来源、设备、精选集与标签筛选"
+      aria-label="项目、人物、来源、设备、精选集与标签筛选"
     >
+      <template v-if="activeProjects.length > 0 || projectFilter">
+        <span class="subbar-label"><Icon name="project" :size="12" /> 项目</span>
+        <button
+          type="button"
+          class="subchip"
+          :class="{ on: !projectFilter }"
+          @click="setProjectFilter(null)"
+        >全部</button>
+        <button
+          v-for="p in activeProjects"
+          :key="p.id"
+          type="button"
+          class="subchip"
+          :class="{ on: projectFilter?.id === p.id }"
+          @click="setProjectFilter(projectFilter?.id === p.id ? null : p)"
+        >
+          <span>{{ p.name }}</span>
+          <em>{{ p.count }}</em>
+        </button>
+      </template>
+
+      <span
+        v-if="(activeProjects.length > 0 || projectFilter) && (personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
       <template v-if="personFilter">
         <span class="subbar-label"><Icon name="users" :size="12" /> 家人</span>
         <button
@@ -1033,6 +1129,7 @@ function topbarLeave() {
           <span class="sep"></span>
           <button @click="showTimeModal = true"><Icon name="time" :size="13" /> 修正时间</button>
           <button @click="showAlbum = true"><Icon name="layers" :size="13" /> 入册</button>
+          <button @click="showProject = true"><Icon name="project" :size="13" /> 项目</button>
           <button
             v-if="albumFilter"
             class="negative"
@@ -1067,6 +1164,10 @@ function topbarLeave() {
           </button>
           <button v-if="tagFilter" class="tagchip" :aria-label="`清除标签筛选${tagFilter.name}`" @click="setTagFilter(null)">
             <Icon name="tag" :size="12" /> {{ tagFilter.name }} · {{ tagFilter.count }}
+            <Icon name="x" :size="11" />
+          </button>
+          <button v-if="projectFilter" class="tagchip" :aria-label="`清除项目筛选${projectFilter.name}`" @click="setProjectFilter(null)">
+            <Icon name="project" :size="12" /> {{ projectFilter.name }} · {{ projectFilter.count }}
             <Icon name="x" :size="11" />
           </button>
         </div>
@@ -1129,6 +1230,17 @@ function topbarLeave() {
       :ids="selectedIds"
       @close="showAlbum = false"
       @applied="async (label) => { showToast(label); showAlbum = false; await refresh(); }"
+    />
+
+    <!-- 项目：新建 / 打开 / 加入 / 智能筛选 -->
+    <ProjectModal
+      v-if="showProject"
+      :ids="selectedIds"
+      :current-query="currentProjectQuery"
+      :current-filter-label="currentFilterLabel"
+      @close="showProject = false"
+      @applied="async (label) => { showToast(label); showProject = false; await refresh(); }"
+      @browse="browseProject"
     />
 
     <!-- 历史抽屉 -->
