@@ -21,6 +21,7 @@ pub struct DavEntry {
     pub is_dir: bool,
     pub size: Option<u64>,
     pub modified: Option<i64>,
+    pub etag: Option<String>,
 }
 
 impl DavClient {
@@ -86,10 +87,23 @@ impl DavClient {
         root: &str,
         progress: &dyn Fn(usize, usize, &str),
     ) -> Result<Vec<DavEntry>, String> {
+        self.list_recursive_checked(root, progress, &|| false)
+    }
+
+    /// 同 `list_recursive`，但在每个目录边界检查取消位，便于用户中途停止。
+    pub fn list_recursive_checked(
+        &self,
+        root: &str,
+        progress: &dyn Fn(usize, usize, &str),
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<DavEntry>, String> {
         let mut files = Vec::new();
         let mut queue = vec![root.to_string()];
         let mut visited = 0usize;
         while let Some(dir) = queue.pop() {
+            if should_stop() {
+                break;
+            }
             visited += 1;
             if visited > MAX_DIRS {
                 return Err(format!("目录数超过上限 {MAX_DIRS}，请从更小的子目录导入"));
@@ -142,7 +156,7 @@ impl DavClient {
 
 const MAX_DIRS: usize = 20_000;
 const MAX_FILES: usize = 200_000;
-const PROPFIND_BODY: &str = r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>"#;
+const PROPFIND_BODY: &str = r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>"#;
 
 /// 解析 207 multistatus。宽松处理命名空间前缀（D: / d: / 无前缀）。
 pub fn parse_multistatus(xml: &str, base: &str) -> Vec<DavEntry> {
@@ -150,10 +164,12 @@ pub fn parse_multistatus(xml: &str, base: &str) -> Vec<DavEntry> {
     static HREF_RE: OnceLock<Regex> = OnceLock::new();
     static SIZE_RE: OnceLock<Regex> = OnceLock::new();
     static MOD_RE: OnceLock<Regex> = OnceLock::new();
+    static ETAG_RE: OnceLock<Regex> = OnceLock::new();
     let response_re = RESPONSE_RE.get_or_init(|| Regex::new(r"(?is)<(?:[\w-]+:)?response\b.*?</(?:[\w-]+:)?response>").unwrap());
     let href_re = HREF_RE.get_or_init(|| Regex::new(r"(?is)<(?:[\w-]+:)?href>\s*(.*?)\s*</(?:[\w-]+:)?href>").unwrap());
     let size_re = SIZE_RE.get_or_init(|| Regex::new(r"(?is)<(?:[\w-]+:)?getcontentlength>\s*(\d+)\s*<").unwrap());
     let mod_re = MOD_RE.get_or_init(|| Regex::new(r"(?is)<(?:[\w-]+:)?getlastmodified>\s*(.*?)\s*<").unwrap());
+    let etag_re = ETAG_RE.get_or_init(|| Regex::new(r"(?is)<(?:[\w-]+:)?getetag>\s*(.*?)\s*<").unwrap());
 
     let base_path = url_path(base).to_lowercase();
     let mut out = Vec::new();
@@ -183,7 +199,11 @@ pub fn parse_multistatus(xml: &str, base: &str) -> Vec<DavEntry> {
         let modified = mod_re
             .captures(b)
             .and_then(|c| parse_http_date(c[1].trim()));
-        out.push(DavEntry { rel, is_dir, size, modified });
+        let etag = etag_re
+            .captures(b)
+            .map(|c| c[1].trim().to_string())
+            .filter(|s| !s.is_empty());
+        out.push(DavEntry { rel, is_dir, size, modified, etag });
     }
     out
 }
@@ -240,7 +260,7 @@ mod tests {
         let xml = r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">
 <D:response><D:href>/dav/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>
 <D:response><D:href>/dav/2023/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype><D:getlastmodified>Tue, 14 Nov 2023 09:12:00 GMT</D:getlastmodified></D:prop></D:propstat></D:response>
-<D:response><D:href>/dav/IMG%201.jpg</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>12345</D:getcontentlength><D:getlastmodified>Wed, 01 Mar 2023 08:00:00 GMT</D:getlastmodified></D:prop></D:propstat></D:response>
+<D:response><D:href>/dav/IMG%201.jpg</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>12345</D:getcontentlength><D:getlastmodified>Wed, 01 Mar 2023 08:00:00 GMT</D:getlastmodified><D:getetag>"abc123"</D:getetag></D:prop></D:propstat></D:response>
 </D:multistatus>"#;
         let entries = parse_multistatus(xml, "https://x.com/dav/");
         assert_eq!(entries.len(), 2, "自身目录不计入");
@@ -252,6 +272,7 @@ mod tests {
         assert!(!file.is_dir);
         assert_eq!(file.size, Some(12345));
         assert_eq!(file.modified, Some(1677657600));
+        assert_eq!(file.etag.as_deref(), Some("\"abc123\""));
     }
 
     #[test]

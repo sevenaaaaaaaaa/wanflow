@@ -4,7 +4,7 @@
 //! 以及 sources / media 的新列，不删改既有数据；旧代码忽略新表新列仍可打开新库。
 //! 迁移前对已有 media 数据的库做一次 `VACUUM INTO` 备份；整个回填在单个事务内完成。
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -23,8 +23,8 @@ pub fn run(conn: &mut Connection, db_path: &Path) -> rusqlite::Result<()> {
 
     let tx = conn.transaction()?;
     let now = crate::db::now_secs();
-    let default_device_id = ensure_default_device(&tx, now)?;
-    backfill_assets_and_carriers(&tx, now, default_device_id)?;
+    let default_device = default_device_id(&tx)?;
+    backfill_assets_and_carriers(&tx, now, default_device)?;
     backfill_source_fingerprints(&tx)?;
     tx.execute(
         "INSERT INTO schema_migrations(name, applied_at) VALUES (?1, ?2)",
@@ -86,20 +86,20 @@ fn default_device_name() -> &'static str {
 }
 
 /// 迁移只跑一次；若库里已有设备（例如以后重跑），复用最早的一条。
-fn ensure_default_device(tx: &rusqlite::Transaction<'_>, now: i64) -> rusqlite::Result<i64> {
-    let existing: Option<i64> = tx
+pub fn default_device_id(conn: &Connection) -> rusqlite::Result<i64> {
+    let existing: Option<i64> = conn
         .query_row("SELECT id FROM devices ORDER BY id LIMIT 1", [], |r| {
             r.get(0)
         })
-        .ok();
+        .optional()?;
     if let Some(id) = existing {
         return Ok(id);
     }
-    tx.execute(
+    conn.execute(
         "INSERT INTO devices(name, platform, created_at) VALUES (?1, ?2, ?3)",
-        params![default_device_name(), std::env::consts::OS, now],
+        params![default_device_name(), std::env::consts::OS, crate::db::now_secs()],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(conn.last_insert_rowid())
 }
 
 fn backfill_assets_and_carriers(

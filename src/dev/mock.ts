@@ -222,6 +222,10 @@ for (const plan of PLANS) {
       burstGroup: burst,
       burstBest: burst !== null && burstLeft === 0 ? 1 : null,
       sceneGroup: null,
+      assetId: id,
+      sourceId: 1,
+      deviceId: 1,
+      carrierCount: 1,
       tags: [],
     });
   }

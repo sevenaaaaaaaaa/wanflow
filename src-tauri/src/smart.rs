@@ -234,11 +234,17 @@ fn media_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<crate::commands::M
         "SELECT {MEDIA_COLS} FROM media m {EFF_DECISION} {EFF_STARS} {EFF_TIME} WHERE m.id IN ({id_list})"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
+    let mut items: Vec<crate::commands::MediaItem> = stmt
         .query_map([], crate::commands::map_media_item)
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
+    let pool = crate::commands::media_pool_map(conn, &ids).map_err(|e| e.to_string())?;
+    for item in &mut items {
+        if let Some(info) = pool.get(&item.id) {
+            crate::commands::apply_media_pool(item, info);
+        }
+    }
     Ok(items)
 }
 
@@ -551,7 +557,7 @@ pub fn album_media(state: State<'_, AppState>, id: i64) -> Result<Vec<ScoredMedi
          ORDER BY am.score DESC"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
+    let mut items: Vec<ScoredMedia> = stmt
         .query_map([id], |r| {
             Ok(ScoredMedia {
                 item: crate::commands::map_media_item(r)?,
@@ -561,6 +567,13 @@ pub fn album_media(state: State<'_, AppState>, id: i64) -> Result<Vec<ScoredMedi
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
+    let ids: Vec<i64> = items.iter().map(|s| s.item.id).collect();
+    let pool = crate::commands::media_pool_map(&conn, &ids).map_err(|e| e.to_string())?;
+    for scored in &mut items {
+        if let Some(info) = pool.get(&scored.item.id) {
+            crate::commands::apply_media_pool(&mut scored.item, info);
+        }
+    }
     Ok(items)
 }
 

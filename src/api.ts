@@ -24,6 +24,11 @@ export interface MediaItem {
   burstBest: number | null;
   /** 场景键（场景首张照片的 id）；还没建场景索引时为 null */
   sceneGroup: number | null;
+  /** 统一素材池：逻辑素材 / 来源 / 设备 / 同素材物理副本数 */
+  assetId: number | null;
+  sourceId: number | null;
+  deviceId: number | null;
+  carrierCount: number;
   /** 当前生效的标签名列表 */
   tags?: string[];
 }
@@ -167,6 +172,11 @@ export interface ScoredMedia {
   burstBest: number | null;
   /** 场景键（场景首张照片的 id）；还没建场景索引时为 null */
   sceneGroup: number | null;
+  /** 统一素材池字段 */
+  assetId: number | null;
+  sourceId: number | null;
+  deviceId: number | null;
+  carrierCount: number;
   /** 当前生效的标签名列表 */
   tags?: string[];
 }
@@ -271,6 +281,23 @@ export interface SourceItem {
   url: string | null;
   lastScanned: number | null;
   mediaCount: number;
+  /** 来源能力（list / metadata / incremental / reference / thumb / original / remote） */
+  capabilities: string[];
+  deviceId: number | null;
+  deviceName: string | null;
+  /** 旧版重复导入的来源：指向最早那一条的 id（仅提示，UI 不自动删） */
+  duplicateOf: number | null;
+}
+
+export interface DeviceItem {
+  id: number;
+  name: string;
+  ownerPersonId: number | null;
+  platform: string | null;
+  timezone: string | null;
+  clockOffsetSec: number;
+  createdAt: number;
+  lastSeenAt: number | null;
 }
 
 export interface UpdateCheckResult {
@@ -404,11 +431,16 @@ export const api = {
   restartApp: () => invoke<void>("restart_app"),
   importFolder: (path: string, kind: "folder" | "qq", label: string) =>
     invoke<void>("import_folder", { path, kind, label }),
-  importPhotosLibrary: () => invoke<void>("import_photos_library"),
+  importPhotosLibrary: (libraryPath?: string) =>
+    libraryPath
+      ? invoke<void>("import_photos_library_at", { libraryPath })
+      : invoke<void>("import_photos_library"),
   importWebdav: (config: WebdavConfig) => invoke<void>("import_webdav", { config }),
   rescanSource: (id: number) => invoke<void>("rescan_source", { id }),
   unlinkSource: (id: number) => invoke<void>("unlink_source", { id }),
   listSources: () => invoke<SourceItem[]>("list_sources"),
+  listDevices: () => invoke<DeviceItem[]>("list_devices"),
+  setDeviceName: (id: number, name: string) => invoke<void>("set_device_name", { id, name }),
   getScanStatus: () => invoke<ScanStatus>("get_scan_status"),
   /** 请求停止导入/分析；真正的停止发生在下一块边界 */
   cancelTask: (kind: "scan" | "analyze") => invoke<boolean>("cancel_task", { kind }),

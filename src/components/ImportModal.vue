@@ -21,6 +21,7 @@ const davUrl = ref("");
 const davUser = ref("");
 const davPass = ref("");
 const davPath = ref("");
+const photoLibrary = ref("");
 
 const KIND_LABEL: Record<string, string> = {
   folder: "本地文件夹",
@@ -28,6 +29,17 @@ const KIND_LABEL: Record<string, string> = {
   webdav: "网盘",
   qq: "QQ·微信",
 };
+
+const CAP_LABEL: Record<string, string> = {
+  reference: "本地引用",
+  remote: "远端暂存",
+  incremental: "增量同步",
+  metadata: "含元数据",
+};
+
+function capLabels(caps: string[]): string[] {
+  return caps.filter((c) => c in CAP_LABEL).map((c) => CAP_LABEL[c]);
+}
 
 async function refreshSources() {
   sources.value = await api.listSources();
@@ -60,11 +72,21 @@ async function importPhotos() {
   error.value = "";
   try {
     busy.value = true;
-    await api.importPhotosLibrary();
+    await api.importPhotosLibrary(photoLibrary.value || undefined);
     emit("started");
   } catch (e) {
     fail(e);
   }
+}
+
+async function pickPhotosLibrary() {
+  error.value = "";
+  const dirPath = await open({
+    directory: true,
+    title: "选择照片图库（.photoslibrary）",
+  });
+  if (!dirPath) return;
+  photoLibrary.value = String(dirPath).replace(/\/+$/, "");
 }
 
 async function importDav() {
@@ -151,6 +173,12 @@ defineExpose({ refreshSources, fail });
             直接读取 macOS 照片图库中的<b>原片</b>（引用式，不复制不修改）。<br />
             iCloud 未下载到本地的照片会自动跳过，之后可重新导入。
           </p>
+          <div class="form-row">
+            <label>图库</label>
+            <input v-model="photoLibrary" placeholder="默认：~/Pictures/Photos Library.photoslibrary" style="flex: 1" />
+            <button :disabled="busy" @click="pickPhotosLibrary">选择图库…</button>
+            <button v-if="photoLibrary" :disabled="busy" @click="photoLibrary = ''">用默认</button>
+          </div>
           <button class="primary" :disabled="busy" @click="importPhotos">导入照片图库</button>
           <p class="hint" style="margin-top: var(--sp-10)">
             安装过 osxphotos 则能保留原始文件名；未安装也能导入（用 EXIF 时间，无需任何依赖）。
@@ -184,6 +212,9 @@ defineExpose({ refreshSources, fail });
             <span>{{ KIND_LABEL[s.kind] ?? s.kind }}</span>
             <b :title="s.rootPath ?? s.url ?? ''">{{ s.label }}</b>
             <span class="hint">{{ s.mediaCount }} 张</span>
+            <span class="hint" v-if="s.deviceName">{{ s.deviceName }}</span>
+            <span v-for="cap in capLabels(s.capabilities)" :key="cap" class="cap-chip">{{ cap }}</span>
+            <span v-if="s.duplicateOf !== null" class="dup-warning" :title="`与来源 #${s.duplicateOf} 路径相同，可解除其中一个`">旧重复来源</span>
             <span class="hint">{{ s.lastScanned ? "上次同步 " + fmtTime(s.lastScanned) : "未同步" }}</span>
             <span class="spacer"></span>
             <button style="padding: var(--sp-4) var(--sp-10)" :disabled="busy" @click="rescan(s.id)">重新同步</button>
@@ -208,5 +239,15 @@ defineExpose({ refreshSources, fail });
   padding: var(--sp-9) var(--sp-6);
   border-bottom: 0.5px solid var(--border-1);
   font-size: 13px;
+  flex-wrap: wrap;
 }
+.cap-chip {
+  padding: var(--sp-2) var(--sp-7);
+  border: 0.5px solid var(--border-1);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.dup-warning { color: var(--danger-ink); font-size: 12px; white-space: nowrap; }
 </style>

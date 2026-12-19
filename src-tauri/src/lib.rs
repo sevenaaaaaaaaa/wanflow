@@ -1,4 +1,5 @@
 pub mod analyze;
+pub mod asset;
 pub mod clip;
 pub mod commands;
 pub mod db;
@@ -6,12 +7,14 @@ pub mod export;
 pub mod faces;
 mod family;
 mod chat;
+mod meta;
 pub mod migrations;
 pub mod phash;
 mod quality;
 pub mod quality_onnx;
 pub mod scene;
 pub mod scanner;
+pub mod source;
 mod smart;
 mod state;
 mod tags;
@@ -74,10 +77,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::import_folder,
             commands::import_photos_library,
+            commands::import_photos_library_at,
             commands::import_webdav,
             commands::rescan_source,
             commands::unlink_source,
             commands::list_sources,
+            commands::list_devices,
+            commands::set_device_name,
             commands::get_scan_status,
             commands::cancel_task,
             commands::list_media,

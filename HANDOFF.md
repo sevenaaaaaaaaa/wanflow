@@ -5,6 +5,48 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 1B SourceProvider 抽象与导入收口
+
+**做到哪**：按 `docs/PLAN-v0.3.1-asset-pool.md` 完成 1B，现有导入行为保持等价并增强元数据与素材池关联：
+- `src-tauri/src/asset.rs`（新）：`upsert_asset`（按 `content_hash`，新 phash 非空才补全）、`upsert_carrier`（`(source_id, locator)` 幂等，兼容 source_id=NULL；每个 asset 维持恰好一个可用 primary）、`primary_carrier` / `carrier_count`，含单测。
+- `src-tauri/src/meta.rs`（新）：用现有 `kamadak-exif` 只读抽取 Make / Model / Software / OffsetTimeOriginal|OffsetTime|OffsetTimeDigitized（分钟）/ GPS 经纬度（含 S/W 符号）；HEIC/AVIF 或非图片静默返回空值。新增合成 EXIF JPEG 测试夹具与单测。
+- `src-tauri/src/source/`（新）：
+  - `mod.rs`：`Capability` / `SourceEntry` / `EntryMetadata` / `ListResult` / `SourceProvider` trait；`find_or_create_source` 按 fingerprint 复用（并认领旧 fingerprint=NULL 的重复来源）、`create_batch` / `finish_batch`、`import_from_source` 统一编排（test → source → batch → list → materialize → scanner 入库 → 收尾游标）。
+  - `folder.rs`：本地文件夹 / QQ·微信导出目录，原地引用，capabilities 含 `reference`。
+  - `photos.rs`：macOS 照片图库，优先 `osxphotos query --json`（自定义图库传 `--library`；uuid/albums/favorite/keywords/location 等写 `meta_json`，缺失字段为 null；iCloud 未下载跳过计数），失败/未安装回退直扫 `originals`。
+  - `webdav_provider.rs`：包装 `webdav.rs`，记录远端 locator / size / mtime / etag，增量沿用 size+mtime 跳过，下载暂存到 `cache/webdav_<source_id>`，来源就绪时更新 `staging_path` 并写系统钥匙串；`webdav.rs` 补 `DavEntry.etag` 与 `list_recursive_checked`（目录边界取消检查）。
+- `scanner.rs`：`FileRow` 增加 locator/batch/device/EXIF/meta_json；每块事务里先 upsert media（含 asset_id 回填等新列）再 upsert assets/carriers，media id 用 `RETURNING id`；保留旧 `scan_core` / `ingest_paths` 入口与 `MEDIA_COLS` 列序不动；新增扫描写 EXIF/素材池单测。
+- `commands.rs`：`import_folder` / `import_photos_library` / `import_webdav` / `rescan_source` 全部改走 `source::import_from_source`；新增 `import_photos_library_at` 支持自定义图库路径；移除旧 `create_source` 与重复的图库/WebDAV 下载代码；`unlink_source` 在事务里断开 carriers/media 的 source 与 batch 关联、删除该来源批次后再删来源（适配外键约束）；`list_sources` 增加 `capabilities` / `deviceId` / `deviceName` / `duplicateOf`，`mediaCount` 优先 carriers 并回退 media；`MediaItem` 增加 `assetId` / `sourceId` / `deviceId` / `carrierCount`（独立查询回填，不动 `MEDIA_COLS`）；新增 `list_devices` / `set_device_name`。
+- `migrations.rs`：暴露 `default_device_id(conn)` 供导入/scanner 复用默认设备。
+- `lib.rs`：注册 `asset` / `meta` / `source` 模块与 `import_photos_library_at`、`list_devices`、`set_device_name`。
+- 前端：`src/api.ts` 补 `MediaItem` / `SourceItem` / `DeviceItem` 新字段与 `importPhotosLibrary(path?)` / `listDevices` / `setDeviceName`；`src/components/ImportModal.vue` 来源管理显示设备名、能力标签、旧重复来源提示，照片图库页支持输入或选择其他 `.photoslibrary` 路径（默认仍是 `~/Pictures/Photos Library.photoslibrary`）；`src/dev/mock.ts` 补新字段。
+- 新增单测 4 类（含原有调整）：`source::tests::find_or_create_source_reuses_fingerprint`、`source::tests::folder_provider_lists_and_marks_reference`、`source::tests::duplicate_hash_files_share_asset_but_keep_carriers`、`meta::tests::extracts_make_model_gps_and_offset_time`，另补 scanner EXIF 写入、asset/carrier primary、webdav etag、unlink 外键回归、offset 解析等测试。
+
+**为什么停**：1B 按设计稿完成并自测通过；未开始 1C（资产视图最小可用），未在真机 Tauri 里手测新导入弹窗/图库选择。
+
+**下一个动作**：先 `npm run tauri dev` 真机验收 1B（重复导入同一文件夹应复用来源；重新同步；来源管理看到设备/能力/旧重复提示；照片图库可选路径；WebDAV 取消下载）；确认后做 1C 资产视图最小可用。
+
+**别踩**：
+- 本环境 SQLite 外键约束是开启的：删除 `sources` 前必须处理 `import_batches`、`carriers` 引用（`unlink_source_conn` 已做）；新增引用 sources 的表也要同步处理。
+- `MEDIA_COLS` 列序不能动（`smart.rs` 按下标读 score 等列）；新字段一律单独查询回填。
+- WebDAV 本步仍是下载到 staging 的本地暂存，不是远端按需取原片；密码仍只进钥匙串。
+- 旧重复来源只标记 `duplicateOf` 提示，不自动删除、不自动合并 decisions/tags。
+- `rustfmt` 只对新增文件（`asset.rs` / `meta.rs` / `source/*`）跑过；不要再直接 `rustfmt lib.rs`。
+- 真机 `~/Library/Caches/com.wanflow.app/` 目前无真实 `wanflow.db`，未做真实库迁移/导入冒烟。
+
+**验证方式**：
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml   # 111 passed / 0 failed / 2 ignored
+npm run typecheck && npm run lint && npm run build
+git diff --name-only | grep '\.vue$' | xargs grep -nE '#[0-9a-fA-F]{3,8}\b|\brgba?\(' || echo "✓ 本次改动无硬编码颜色"
+```
+
+**回滚**：`git revert <本轮提交>`（纯代码改动 + 新文件；1A 的表结构保留，旧代码忽略新表/新列仍可开库；不触碰原图）。
+
+**未提交的改动**：无（仅未跟踪的 `.mimosa/`，勿动）。
+
+---
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 1A 数据模型与迁移
 
 **做到哪**：按 `docs/PLAN-v0.3.1-asset-pool.md` 完成 1A（纯后端、零行为变化）：

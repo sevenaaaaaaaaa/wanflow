@@ -2,8 +2,8 @@
 //! 扫描在后台线程跑，进度用事件推送。
 
 use crate::db::{EFF_DECISION, EFF_STARS, EFF_TIME};
-use crate::webdav;
-use crate::{db, scanner, state::{AppState, ScanStatus, ScanSummary}, timefix};
+use crate::source::{self, ImportOptions, ImportStage, SourceProvider};
+use crate::{db, state::{AppState, ScanStatus, ScanSummary}, timefix};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -17,26 +17,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ============ 扫描与导入 ============
 
-/// 建来源行并返回 id（所有导入流程的公共入口）
-fn create_source(
-    conn: &Connection,
-    kind: &str,
-    label: &str,
-    root_path: Option<&str>,
-    url: Option<&str>,
-    username: Option<&str>,
-    remote_path: Option<&str>,
-    staging_path: Option<&str>,
-) -> Result<i64, String> {
-    conn.execute(
-        "INSERT INTO sources(kind, label, root_path, url, username, remote_path, staging_path, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        rusqlite::params![kind, label, root_path, url, username, remote_path, staging_path, db::now_secs()],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(conn.last_insert_rowid())
-}
-
 pub(crate) fn guard_scan(state: &State<'_, AppState>) -> Result<(), String> {
     let mut s = lock(&state.scan);
     if s.running {
@@ -46,6 +26,28 @@ pub(crate) fn guard_scan(state: &State<'_, AppState>) -> Result<(), String> {
     // 上一轮如果被取消过，取消位还留着；每次开始前清零，否则新任务会立刻「被停止」
     state.cancel_scan.store(false, Ordering::Relaxed);
     Ok(())
+}
+
+/// 把导入阶段的进度映射成界面上的阶段文案（文案口径基本沿用旧版）。
+fn make_import_progress(
+    app: AppHandle,
+    kind: String,
+) -> impl Fn(ImportStage, usize, usize, &str) {
+    move |stage, done, total, current| {
+        let phase = match (kind.as_str(), stage) {
+            ("webdav", ImportStage::List) => "发现文件",
+            ("webdav", ImportStage::Materialize) => "下载中",
+            ("webdav", ImportStage::Process) => "扫描中",
+            ("photos", ImportStage::List) => "导入图库",
+            ("photos", ImportStage::Materialize) => "导入图库",
+            ("photos", ImportStage::Process) => "导入图库",
+            _ => "扫描中",
+        };
+        let _ = app.emit(
+            "scan://progress",
+            ScanStatus { running: true, phase: phase.into(), done, total, current: current.into() },
+        );
+    }
 }
 
 /// 文件夹类导入（本地文件夹 / QQ·微信导出目录）
@@ -71,35 +73,53 @@ pub fn import_folder(
         let app2 = app.clone();
         let cache2 = cache.clone();
         let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
-            let source_id = create_source(conn, &kind, &label, Some(&path), None, None, None, None)?;
-            let progress = |done: usize, total: usize, current: &str| {
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus { running: true, phase: "扫描中".into(), done, total, current: current.into() },
-                );
-            };
-            Ok(scanner::scan_core(
-                &root,
+            let provider = source::folder::FolderProvider::new(&kind, root.clone(), label.clone())?;
+            let progress = make_import_progress(app2, kind.clone());
+            let should_stop = || cancel.load(Ordering::Relaxed);
+            source::import_from_source(
                 conn,
-                &cache2.join("thumbs"),
-                &progress,
-                &|| cancel.load(Ordering::Relaxed),
-                Some(source_id),
-            ))
+                &cache2,
+                &provider,
+                ImportOptions {
+                    source_id: None,
+                    label: Some(label.clone()),
+                    progress: &progress,
+                    should_stop: &should_stop,
+                },
+            )
         };
         with_scan_conn(app, cache, run);
     });
     Ok(())
 }
 
-/// macOS 照片图库导入：优先 osxphotos（真实文件名 + 跳过 iCloud 未下载），失败则回退直扫 originals。
+/// macOS 照片图库导入（默认路径）
 #[tauri::command]
 pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let library = dirs_home().join("Pictures/Photos Library.photoslibrary");
-    let originals = library.join("originals");
-    if !originals.is_dir() {
-        return Err("找不到照片图库（~/Pictures/Photos Library.photoslibrary）".into());
+    start_photos_import(app, state, source::photos::default_library_path())
+}
+
+/// macOS 照片图库导入（指定图库路径）
+#[tauri::command]
+pub fn import_photos_library_at(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    library_path: String,
+) -> Result<(), String> {
+    let trimmed = library_path.trim();
+    if trimmed.is_empty() {
+        return Err("请选择照片图库".into());
     }
+    start_photos_import(app, state, PathBuf::from(trimmed))
+}
+
+fn start_photos_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    library: PathBuf,
+) -> Result<(), String> {
+    // 与原实现一致：先在命令调用线程检查图库是否存在，错误直接回给弹窗。
+    source::photos::PhotosProvider::new(library.clone()).test()?;
     guard_scan(&state)?;
     let cache = state.cache_dir.clone();
     let cancel = state.cancel_scan.clone();
@@ -107,41 +127,20 @@ pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Resu
         let app2 = app.clone();
         let cache2 = cache.clone();
         let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
-            let source_id = create_source(
-                conn, "photos", "macOS 照片图库",
-                originals.to_str(), None, None, None, None,
-            )?;
-            let progress = |done: usize, total: usize, current: &str| {
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus { running: true, phase: "导入图库".into(), done, total, current: current.into() },
-                );
-            };
-
-            // 优先 osxphotos：真实文件名 + 精确排除 iCloud 未下载
-            if let Some(bin) = find_osxphotos() {
-                progress(0, 0, "正在读取照片图库（osxphotos）");
-                match query_osxphotos(&bin, &progress) {
-                    Ok(files) if !files.is_empty() => {
-                        let summary = scanner::ingest_paths(
-                            conn,
-                            files,
-                            &cache2.join("thumbs"),
-                            &progress,
-                            &|| cancel.load(Ordering::Relaxed),
-                            Some(source_id),
-                        );
-                        touch_source(conn, source_id);
-                        return Ok(summary);
-                    }
-                    _ => progress(0, 0, "osxphotos 查询失败，回退直扫模式"),
-                }
-            } else {
-                progress(0, 0, "未安装 osxphotos，使用直扫模式（建议安装以获得更准的文件名）");
-            }
-            let summary = scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(source_id));
-            touch_source(conn, source_id);
-            Ok(summary)
+            let provider = source::photos::PhotosProvider::new(library);
+            let progress = make_import_progress(app2, "photos".into());
+            let should_stop = || cancel.load(Ordering::Relaxed);
+            source::import_from_source(
+                conn,
+                &cache2,
+                &provider,
+                ImportOptions {
+                    source_id: None,
+                    label: None,
+                    progress: &progress,
+                    should_stop: &should_stop,
+                },
+            )
         };
         with_scan_conn(app, cache, run);
     });
@@ -165,75 +164,26 @@ pub fn import_webdav(app: AppHandle, state: State<'_, AppState>, config: WebdavC
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
-    let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
-            let client = webdav::DavClient::new(&config.url, &config.username, &config.password)?;
-            client.test()?;
-            let label = format!("网盘 {}", url_host(&config.url));
-            let remote = config.remote_path.trim_matches('/').to_string();
-            let remote_norm = if remote.is_empty() { String::new() } else { format!("{remote}/") };
-            let source_id = create_source(
-                conn, "webdav", &label, None, Some(&config.url), Some(&config.username),
-                Some(&remote_norm), None,
+        let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
+            let provider = source::webdav_provider::WebdavProvider::new(
+                &config.url,
+                &config.username,
+                &config.password,
+                &config.remote_path,
             )?;
-            let staging = cache2.join(format!("webdav_{source_id}"));
-            conn.execute(
-                "UPDATE sources SET staging_path = ?1 WHERE id = ?2",
-                rusqlite::params![staging.to_string_lossy(), source_id],
+            let progress = make_import_progress(app2, "webdav".into());
+            let should_stop = || cancel.load(Ordering::Relaxed);
+            source::import_from_source(
+                conn,
+                &cache2,
+                &provider,
+                ImportOptions {
+                    source_id: None,
+                    label: None,
+                    progress: &progress,
+                    should_stop: &should_stop,
+                },
             )
-            .map_err(|e| e.to_string())?;
-            // 密码只进系统钥匙串
-            let kr = keyring::Entry::new("wanflow-webdav", &format!("source-{source_id}"))
-                .map_err(|e| e.to_string())?;
-            kr.set_password(&config.password).map_err(|e| e.to_string())?;
-
-            let progress = |done: usize, total: usize, current: &str| {
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus { running: true, phase: "发现文件".into(), done, total, current: current.into() },
-                );
-            };
-            let entries = client.list_recursive(&remote_norm, &progress)?;
-            let files: Vec<&webdav::DavEntry> = entries
-                .iter()
-                .filter(|e| !e.is_dir)
-                .filter(|e| {
-                    let ext = e.rel.rsplit('.').next().unwrap_or("").to_lowercase();
-                    scanner::IMG_EXTS.contains(&ext.as_str()) || scanner::VID_EXTS.contains(&ext.as_str())
-                })
-                .collect();
-            let total = files.len();
-            let mut downloaded = 0usize;
-            for (i, e) in files.iter().enumerate() {
-                let dest = staging.join(&e.rel);
-                // 增量：本地已有同大小且同 mtime 的文件则跳过
-                let fresh = std::fs::metadata(&dest).map(|m| {
-                    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-                    m.len() == e.size.unwrap_or(0) && mtime == e.modified
-                }).unwrap_or(false);
-                if !fresh {
-                    client.download(&e.rel, &dest, e.modified).map_err(|err| format!("{err}"))?;
-                    downloaded += 1;
-                }
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus {
-                        running: true,
-                        phase: "下载中".into(),
-                        done: i + 1,
-                        total,
-                        current: e.rel.clone(),
-                    },
-                );
-            }
-            let _ = downloaded;
-            let summary = scanner::scan_core(&staging, conn, &cache2.join("thumbs"), &|done: usize, total: usize, current: &str| {
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus { running: true, phase: "扫描中".into(), done, total, current: current.into() },
-                );
-            }, &|| cancel.load(Ordering::Relaxed), Some(source_id));
-            touch_source(conn, source_id);
-            Ok(summary)
         };
         with_scan_conn(app, cache, run);
     });
@@ -243,12 +193,31 @@ pub fn import_webdav(app: AppHandle, state: State<'_, AppState>, config: WebdavC
 /// 重新扫描某个来源（增量）
 #[tauri::command]
 pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let (kind, root, url, username, remote, staging): (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) = {
+    let (kind, label, root, url, username, remote, meta_json): (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = {
         let conn = lock(&state.db);
         conn.query_row(
-            "SELECT kind, root_path, url, username, remote_path, staging_path FROM sources WHERE id = ?1",
+            "SELECT kind, label, root_path, url, username, remote_path, meta_json
+             FROM sources WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
         )
         .map_err(|_| "来源不存在".to_string())?
     };
@@ -258,92 +227,92 @@ pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
     tauri::async_runtime::spawn_blocking(move || {
         let app2 = app.clone();
         let cache2 = cache.clone();
-    let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
-            let progress = |done: usize, total: usize, current: &str| {
-                let _ = app2.emit(
-                    "scan://progress",
-                    ScanStatus { running: true, phase: "同步中".into(), done, total, current: current.into() },
-                );
+        let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
+            let progress = make_import_progress(app2, kind.clone());
+            let should_stop = || cancel.load(Ordering::Relaxed);
+            let make_opts = || ImportOptions {
+                source_id: Some(id),
+                label: None,
+                progress: &progress,
+                should_stop: &should_stop,
             };
-            let summary = match kind.as_str() {
+            match kind.as_str() {
                 "folder" | "qq" => {
-                    let path = root.ok_or("来源缺少路径")?;
-                    scanner::scan_core(
-                        Path::new(&path),
-                        conn,
-                        &cache2.join("thumbs"),
-                        &progress,
-                        &|| cancel.load(Ordering::Relaxed),
-                        Some(id),
-                    )
+                    let root = root.ok_or("来源缺少路径")?;
+                    let provider = source::folder::FolderProvider::new(&kind, PathBuf::from(root), label)?;
+                    source::import_from_source(conn, &cache2, &provider, make_opts())
                 }
                 "photos" => {
-                    let originals = dirs_home().join("Pictures/Photos Library.photoslibrary/originals");
-                    if let Some(bin) = find_osxphotos() {
-                        if let Ok(files) = query_osxphotos(&bin, &progress) {
-                            scanner::ingest_paths(conn, files, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
-                        } else {
-                            scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
-                        }
-                    } else {
-                        scanner::scan_core(&originals, conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
-                    }
+                    let library = photos_library_from_source(root.as_deref(), meta_json.as_deref());
+                    let provider = source::photos::PhotosProvider::new(library);
+                    source::import_from_source(conn, &cache2, &provider, make_opts())
                 }
                 "webdav" => {
                     let url = url.ok_or("来源缺少地址")?;
                     let username = username.ok_or("来源缺少用户名")?;
-                    let staging = staging.ok_or("来源缺少暂存目录")?;
                     let kr = keyring::Entry::new("wanflow-webdav", &format!("source-{id}"))
                         .map_err(|e| e.to_string())?;
-                    let password = kr.get_password().map_err(|_| "钥匙串里找不到密码，请删除来源后重新导入".to_string())?;
-                    let client = webdav::DavClient::new(&url, &username, &password)?;
-                    let remote_norm = remote.unwrap_or_default();
-                    let entries = client.list_recursive(&remote_norm, &progress)?;
-                    let mut downloaded = 0usize;
-                    for (i, e) in entries.iter().filter(|e| !e.is_dir).enumerate() {
-                        let ext = e.rel.rsplit('.').next().unwrap_or("").to_lowercase();
-                        if !(scanner::IMG_EXTS.contains(&ext.as_str()) || scanner::VID_EXTS.contains(&ext.as_str())) {
-                            continue;
-                        }
-                        let dest = Path::new(&staging).join(&e.rel);
-                        let fresh = std::fs::metadata(&dest).map(|m| {
-                            let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-                            m.len() == e.size.unwrap_or(0) && mtime == e.modified
-                        }).unwrap_or(false);
-                        if !fresh {
-                            client.download(&e.rel, &dest, e.modified)?;
-                            downloaded += 1;
-                        }
-                        let _ = app2.emit(
-                            "scan://progress",
-                            ScanStatus {
-                                running: true,
-                                phase: format!("同步中（新下载 {downloaded}）"),
-                                done: i + 1,
-                                total: entries.len(),
-                                current: e.rel.clone(),
-                            },
-                        );
-                    }
-                    scanner::scan_core(Path::new(&staging), conn, &cache2.join("thumbs"), &progress, &|| cancel.load(Ordering::Relaxed), Some(id))
+                    let password = kr
+                        .get_password()
+                        .map_err(|_| "钥匙串里找不到密码，请删除来源后重新导入".to_string())?;
+                    let provider = source::webdav_provider::WebdavProvider::new(
+                        &url,
+                        &username,
+                        &password,
+                        &remote.unwrap_or_default(),
+                    )?;
+                    source::import_from_source(conn, &cache2, &provider, make_opts())
                 }
-                other => return Err(format!("未知来源类型: {other}")),
-            };
-            touch_source(conn, id);
-            Ok(summary)
+                other => Err(format!("未知来源类型: {other}")),
+            }
         };
         with_scan_conn(app, cache, run);
     });
     Ok(())
 }
 
-/// 解除来源关联（文件与决策保留，仅把 media.source_id 置空）
+fn photos_library_from_source(root_path: Option<&str>, meta_json: Option<&str>) -> PathBuf {
+    if let Some(meta) = meta_json.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) {
+        if let Some(lib) = meta
+            .get("library")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            return PathBuf::from(lib);
+        }
+    }
+    if let Some(root) = root_path {
+        let p = Path::new(root);
+        if p.file_name().and_then(|n| n.to_str()) == Some("originals") {
+            if let Some(parent) = p.parent() {
+                if !parent.as_os_str().is_empty() {
+                    return parent.to_path_buf();
+                }
+            }
+        }
+    }
+    source::photos::default_library_path()
+}
+
+/// 解除来源关联（文件与决策保留，仅把 media/carriers 的来源关联断开）
 #[tauri::command]
 pub fn unlink_source(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let conn = lock(&state.db);
-    conn.execute("UPDATE media SET source_id = NULL WHERE source_id = ?1", [id])
+    let mut conn = lock(&state.db);
+    unlink_source_conn(&mut conn, id)
+}
+
+fn unlink_source_conn(conn: &mut Connection, id: i64) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("UPDATE carriers SET source_id = NULL, batch_id = NULL WHERE source_id = ?1", [id])
         .map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM sources WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
+    tx.execute("UPDATE media SET source_id = NULL, batch_id = NULL WHERE source_id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    // import_batches.source_id 是 NOT NULL 外键；先断开 media/carriers 的 batch_id，再删批次。
+    tx.execute("DELETE FROM import_batches WHERE source_id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM sources WHERE id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -357,6 +326,11 @@ pub struct SourceItem {
     pub url: Option<String>,
     pub last_scanned: Option<i64>,
     pub media_count: i64,
+    pub capabilities: Vec<String>,
+    pub device_id: Option<i64>,
+    pub device_name: Option<String>,
+    /// 旧版本重复导入留下的同指纹来源：指向最早那条（只提示，不自动删除）
+    pub duplicate_of: Option<i64>,
 }
 
 #[tauri::command]
@@ -365,13 +339,22 @@ pub fn list_sources(state: State<'_, AppState>) -> Result<Vec<SourceItem>, Strin
     let mut stmt = conn
         .prepare(
             "SELECT s.id, s.kind, s.label, s.root_path, s.url, s.last_scanned,
-                    (SELECT COUNT(*) FROM media m WHERE m.source_id = s.id)
-             FROM sources s ORDER BY s.id DESC",
+                    CASE WHEN EXISTS(SELECT 1 FROM carriers c WHERE c.source_id = s.id)
+                         THEN (SELECT COUNT(*) FROM carriers c WHERE c.source_id = s.id)
+                         ELSE (SELECT COUNT(*) FROM media m WHERE m.source_id = s.id) END,
+                    s.capabilities,
+                    COALESCE(s.device_id, (SELECT id FROM devices ORDER BY id LIMIT 1)),
+                    COALESCE(d.name, (SELECT name FROM devices ORDER BY id LIMIT 1)),
+                    s.username, s.remote_path
+             FROM sources s
+             LEFT JOIN devices d ON d.id = s.device_id
+             ORDER BY s.id DESC",
         )
         .map_err(|e| e.to_string())?;
-    let items = stmt
+    let rows: Vec<(SourceItem, String)> = stmt
         .query_map([], |r| {
-            Ok(SourceItem {
+            let caps: String = r.get(7)?;
+            let item = SourceItem {
                 id: r.get(0)?,
                 kind: r.get(1)?,
                 label: r.get(2)?,
@@ -379,12 +362,101 @@ pub fn list_sources(state: State<'_, AppState>) -> Result<Vec<SourceItem>, Strin
                 url: r.get(4)?,
                 last_scanned: r.get(5)?,
                 media_count: r.get(6)?,
+                capabilities: source::parse_capabilities(&caps),
+                device_id: r.get(8)?,
+                device_name: r.get(9)?,
+                duplicate_of: None,
+            };
+            let username: Option<String> = r.get(10)?;
+            let remote: Option<String> = r.get(11)?;
+            let fp = crate::migrations::source_fingerprint(
+                &item.kind,
+                item.root_path.as_deref(),
+                item.url.as_deref(),
+                username.as_deref(),
+                remote.as_deref(),
+            );
+            Ok((item, fp))
+        })
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    let mut earliest: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for (item, fp) in &rows {
+        earliest
+            .entry(fp.clone())
+            .and_modify(|v| *v = (*v).min(item.id))
+            .or_insert(item.id);
+    }
+    let mut items = Vec::with_capacity(rows.len());
+    for (mut item, fp) in rows {
+        let min = earliest[&fp];
+        if min != item.id {
+            item.duplicate_of = Some(min);
+        }
+        items.push(item);
+    }
+    Ok(items)
+}
+
+// ============ 设备 ============
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceItem {
+    pub id: i64,
+    pub name: String,
+    pub owner_person_id: Option<i64>,
+    pub platform: Option<String>,
+    pub timezone: Option<String>,
+    pub clock_offset_sec: i64,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+}
+
+#[tauri::command]
+pub fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceItem>, String> {
+    let conn = lock(&state.db);
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, owner_person_id, platform, timezone,
+                    clock_offset_sec, created_at, last_seen_at
+             FROM devices ORDER BY id",
+        )
+        .map_err(|e| e.to_string())?;
+    let items = stmt
+        .query_map([], |r| {
+            Ok(DeviceItem {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                owner_person_id: r.get(2)?,
+                platform: r.get(3)?,
+                timezone: r.get(4)?,
+                clock_offset_sec: r.get(5)?,
+                created_at: r.get(6)?,
+                last_seen_at: r.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
     Ok(items)
+}
+
+#[tauri::command]
+pub fn set_device_name(state: State<'_, AppState>, id: i64, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("设备名不能为空".into());
+    }
+    let conn = lock(&state.db);
+    let changed = conn
+        .execute("UPDATE devices SET name = ?1 WHERE id = ?2", rusqlite::params![name, id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("设备不存在".into());
+    }
+    Ok(())
 }
 
 // —— 导入流程辅助 ——
@@ -429,87 +501,6 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
         "未知错误".to_string()
     };
     format!("扫描中断（内部错误，已自动恢复，可以重试）：{detail}")
-}
-
-fn touch_source(conn: &Connection, id: i64) {
-    let _ = conn.execute(
-        "UPDATE sources SET last_scanned = ?1 WHERE id = ?2",
-        rusqlite::params![db::now_secs(), id],
-    );
-}
-
-fn dirs_home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
-}
-
-pub fn find_osxphotos() -> Option<PathBuf> {
-    let venv = dirs_home().join(".wanflow/osxphotos-venv/bin/osxphotos");
-    if venv.is_file() {
-        return Some(venv);
-    }
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let p = dir.join("osxphotos");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-/// 跑 osxphotos query --json，返回存在的文件列表（iCloud 未下载的自动跳过）
-pub fn query_osxphotos(
-    bin: &Path,
-    progress: &dyn Fn(usize, usize, &str),
-) -> Result<Vec<scanner::FileRow>, String> {
-    let output = std::process::Command::new(bin)
-        .args(["query", "--json"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("启动 osxphotos 失败: {e}"))?
-        .wait_with_output()
-        .map_err(|e| format!("读取 osxphotos 输出失败: {e}"))?;
-    if !output.status.success() {
-        return Err("osxphotos 查询失败".into());
-    }
-    let json: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("解析 osxphotos 输出失败: {e}"))?;
-    let items = json.as_array().ok_or("osxphotos 输出格式异常")?;
-    let mut files = Vec::new();
-    let mut in_cloud = 0usize;
-    for item in items {
-        let Some(path) = item.get("path").and_then(|p| p.as_str()) else {
-            in_cloud += 1;
-            continue;
-        };
-        let time_hint = item
-            .get("date")
-            .and_then(|d| d.as_str())
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.timestamp());
-        if let Some(mut row) = scanner::file_row(PathBuf::from(path)) {
-            row.time_hint = time_hint;
-            files.push(row);
-        } else {
-            in_cloud += 1;
-        }
-    }
-    if in_cloud > 0 {
-        progress(0, 0, &format!("有 {in_cloud} 张在 iCloud 云端未下载，已跳过"));
-    }
-    Ok(files)
-}
-
-fn url_host(u: &str) -> String {
-    u.splitn(2, "://")
-        .nth(1)
-        .unwrap_or(u)
-        .split('/')
-        .next()
-        .unwrap_or(u)
-        .to_string()
 }
 
 // ============ 查询 ============
@@ -588,6 +579,15 @@ pub struct MediaItem {
     pub burst_best: Option<i64>,
     /// 场景键（= 场景首张 media id）；未建索引时为 None
     pub scene_group: Option<i64>,
+    /// 统一素材池字段（单独查询回填，不动 MEDIA_COLS 列序）
+    #[serde(default)]
+    pub asset_id: Option<i64>,
+    #[serde(default)]
+    pub source_id: Option<i64>,
+    #[serde(default)]
+    pub device_id: Option<i64>,
+    #[serde(default)]
+    pub carrier_count: i64,
     /// 当前生效的标签名列表（按名称排序）
     #[serde(default)]
     pub tags: Vec<String>,
@@ -668,9 +668,75 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
         )?
         .flatten()
         .collect();
+    attach_media_pool(conn, &mut items)?;
     attach_tags(conn, &mut items)?;
 
     Ok(ListResult { items, total })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MediaPoolInfo {
+    pub asset_id: Option<i64>,
+    pub source_id: Option<i64>,
+    pub device_id: Option<i64>,
+    pub carrier_count: i64,
+}
+
+pub(crate) fn media_pool_map(
+    conn: &Connection,
+    ids: &[i64],
+) -> rusqlite::Result<std::collections::HashMap<i64, MediaPoolInfo>> {
+    let mut map = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(map);
+    }
+    let id_list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    let sql = format!(
+        "SELECT m.id, m.asset_id, m.source_id, m.device_id,
+                CASE WHEN m.asset_id IS NOT NULL
+                     THEN (SELECT COUNT(*) FROM carriers c WHERE c.asset_id = m.asset_id)
+                     ELSE (SELECT COUNT(*) FROM carriers c WHERE c.media_id = m.id)
+                END
+         FROM media m WHERE m.id IN ({id_list})"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            MediaPoolInfo {
+                asset_id: r.get(1)?,
+                source_id: r.get(2)?,
+                device_id: r.get(3)?,
+                carrier_count: r.get(4)?,
+            },
+        ))
+    })?;
+    for row in rows.flatten() {
+        map.insert(row.0, row.1);
+    }
+    Ok(map)
+}
+
+pub(crate) fn apply_media_pool(item: &mut MediaItem, info: &MediaPoolInfo) {
+    item.asset_id = info.asset_id;
+    item.source_id = info.source_id;
+    item.device_id = info.device_id;
+    item.carrier_count = info.carrier_count;
+}
+
+/// 批量回填当前页照片的素材池字段（asset/source/device/carrierCount）。
+fn attach_media_pool(conn: &Connection, items: &mut [MediaItem]) -> rusqlite::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = items.iter().map(|it| it.id).collect();
+    let map = media_pool_map(conn, &ids)?;
+    for it in items {
+        if let Some(info) = map.get(&it.id) {
+            apply_media_pool(it, info);
+        }
+    }
+    Ok(())
 }
 
 /// 批量回填当前页照片的标签名列表，不动 MEDIA_COLS 列序，避免影响按列下标读的查询。
@@ -724,11 +790,12 @@ fn group_members(state: &State<'_, AppState>, group: i64, col: &str) -> Result<V
          ORDER BY eff ASC"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
+    let mut items = stmt
         .query_map([group], map_media_item)
         .map_err(|e| e.to_string())?
         .flatten()
         .collect::<Vec<_>>();
+    attach_media_pool(&conn, &mut items).map_err(|e| e.to_string())?;
     Ok(items)
 }
 
@@ -755,6 +822,10 @@ pub(crate) fn map_media_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaIte
         burst_group: r.get(18)?,
         burst_best: r.get(19)?,
         scene_group: r.get(20)?,
+        asset_id: None,
+        source_id: None,
+        device_id: None,
+        carrier_count: 0,
         tags: Vec::new(),
     })
 }
@@ -1714,6 +1785,62 @@ mod guard_tests {
         let p = std::panic::catch_unwind(|| panic!("字符串载荷 {}", 42)).unwrap_err();
         let t = panic_text(p);
         assert!(t.contains("字符串载荷 42"), "实际：{t}");
+    }
+
+    #[test]
+    fn unlink_source_clears_links_and_removes_batches_under_fk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = db::init(&dir.path().join("unlink.db")).unwrap();
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (1, 'folder', '照片', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO import_batches(id, source_id, kind, started_at) VALUES (1, 1, 'folder', 0)",
+            [],
+        )
+        .unwrap();
+        let asset = crate::asset::upsert_asset(&conn, "h1", "image", "").unwrap();
+        conn.execute(
+            "INSERT INTO media(id, path, filename, ext, kind, size_bytes, mtime, content_hash,
+                               base_time, time_source, scanned_at, source_id, batch_id, asset_id)
+             VALUES (1, '/tmp/a.jpg', 'a.jpg', 'jpg', 'image', 10, 1, 'h1', 1, 'exif', 0, 1, 1, ?1)",
+            [asset],
+        )
+        .unwrap();
+        crate::asset::upsert_carrier(
+            &conn,
+            &crate::asset::CarrierInput {
+                asset_id: asset,
+                source_id: Some(1),
+                media_id: 1,
+                locator: "/tmp/a.jpg",
+                locator_kind: "path",
+                cached_path: "/tmp/a.jpg",
+                size_bytes: 10,
+                mtime: Some(1),
+                etag: None,
+                availability: "local",
+                device_id: Some(1),
+                batch_id: Some(1),
+                meta_json: "{}",
+            },
+        )
+        .unwrap();
+
+        unlink_source_conn(&mut conn, 1).unwrap();
+        let sources: i64 = conn.query_row("SELECT COUNT(*) FROM sources", [], |r| r.get(0)).unwrap();
+        let batches: i64 = conn
+            .query_row("SELECT COUNT(*) FROM import_batches", [], |r| r.get(0))
+            .unwrap();
+        let media: i64 = conn
+            .query_row("SELECT COUNT(*) FROM media WHERE source_id IS NULL", [], |r| r.get(0))
+            .unwrap();
+        let carriers: i64 = conn
+            .query_row("SELECT COUNT(*) FROM carriers WHERE source_id IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((sources, batches, media, carriers), (0, 0, 1, 1));
     }
 
     #[test]

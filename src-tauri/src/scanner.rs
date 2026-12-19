@@ -1,7 +1,7 @@
 //! 文件夹扫描：遍历 → SHA256 → 增量跳过 → pHash/缩略图 → 时间恢复 → 入库 → 重复分组。
 //! 全程只读原文件；一切结果写旁车库。
 
-use crate::{db, phash, thumbs, timefix};
+use crate::{asset, db, meta, phash, thumbs, timefix};
 use rayon::prelude::*;
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -27,6 +27,14 @@ pub struct FileRow {
     pub mtime: i64,
     /// 来源系统自带的权威拍摄时间（如 osxphotos 的 date），EXIF 优先级之上
     pub time_hint: Option<i64>,
+    /// 来源内的稳定定位符（本地路径 / photos_uuid / dav_path）
+    pub locator: String,
+    pub locator_kind: String,
+    pub etag: Option<String>,
+    pub batch_id: Option<i64>,
+    pub device_id: Option<i64>,
+    pub metadata: meta::ExifMeta,
+    pub meta_json: String,
 }
 
 struct MediaInsert {
@@ -46,6 +54,27 @@ struct MediaInsert {
     thumb: Option<String>,
     preview: Option<String>,
     source_id: Option<i64>,
+    locator: String,
+    locator_kind: String,
+    etag: Option<String>,
+    batch_id: Option<i64>,
+    device_id: Option<i64>,
+    meta_json: String,
+    camera_make: Option<String>,
+    camera_model: Option<String>,
+    software: Option<String>,
+    exif_offset_min: Option<i64>,
+    gps_lat: Option<f64>,
+    gps_lon: Option<f64>,
+}
+
+#[derive(Clone)]
+struct CachedAnalysis {
+    phash: String,
+    width: Option<i64>,
+    height: Option<i64>,
+    thumb: Option<String>,
+    preview: Option<String>,
 }
 
 enum Outcome {
@@ -100,6 +129,7 @@ pub fn file_row(path: PathBuf) -> Option<FileRow> {
         return None;
     }
     let filename = path.file_name()?.to_string_lossy().into_owned();
+    let locator = path.to_string_lossy().into_owned();
     Some(FileRow {
         path,
         filename,
@@ -113,10 +143,17 @@ pub fn file_row(path: PathBuf) -> Option<FileRow> {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0),
         time_hint: None,
+        locator,
+        locator_kind: "path".into(),
+        etag: None,
+        batch_id: None,
+        device_id: None,
+        metadata: meta::ExifMeta::default(),
+        meta_json: "{}".into(),
     })
 }
 
-fn ingest_rows(
+pub fn ingest_rows(
     conn: &mut Connection,
     files: Vec<FileRow>,
     thumb_dir: &Path,
@@ -129,40 +166,30 @@ fn ingest_rows(
 
     // 2. 已知索引：路径→(size,mtime) 用于增量；hash→分析缓存 用于跨文件复用
     let mut known_paths: HashMap<String, (i64, i64)> = HashMap::new();
-    let mut known_hash: HashMap<String, MediaInsert> = HashMap::new();
+    let mut known_hash: HashMap<String, CachedAnalysis> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare("SELECT path, size_bytes, mtime, content_hash, phash, base_time, time_source, time_confidence, width, height, thumb, preview, filename, ext, kind, source_id FROM media")
+            .prepare("SELECT path, size_bytes, mtime, content_hash, phash, width, height, thumb, preview FROM media")
             .expect("查询 media 失败");
         let rows = stmt
             .query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?),
-                    MediaInsert {
-                        path: r.get(0)?,
-                        filename: r.get(12)?,
-                        ext: r.get(13)?,
-                        kind: if r.get::<_, String>(14)?.as_str() == "video" { "video" } else { "image" },
-                        size: r.get(1)?,
-                        mtime: r.get(2)?,
-                        hash: r.get(3)?,
+                    r.get::<_, String>(3)?,
+                    CachedAnalysis {
                         phash: r.get(4)?,
-                        base_time: r.get(5)?,
-                        time_source: r.get(6)?,
-                        time_confidence: r.get(7)?,
-                        width: r.get(8)?,
-                        height: r.get(9)?,
-                        thumb: r.get(10)?,
-                        preview: r.get(11)?,
-                        source_id: r.get(15)?,
+                        width: r.get(5)?,
+                        height: r.get(6)?,
+                        thumb: r.get(7)?,
+                        preview: r.get(8)?,
                     },
                 ))
             })
             .expect("读取 media 失败");
         for row in rows.flatten() {
-            known_paths.insert(row.0.clone(), row.1);
-            known_hash.insert(row.2.hash.clone(), row.2);
+            known_paths.insert(row.0, row.1);
+            known_hash.insert(row.2, row.3);
         }
     }
 
@@ -177,12 +204,15 @@ fn ingest_rows(
             .collect();
 
         let tx = conn.transaction().expect("开启事务失败");
+        let default_device = crate::migrations::default_device_id(&tx).ok();
         {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash, phash,
-                        base_time, time_source, time_confidence, width, height, thumb, preview, scanned_at, source_id)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                        base_time, time_source, time_confidence, width, height, thumb, preview, scanned_at,
+                        source_id, batch_id, device_id, camera_make, camera_model, software,
+                        exif_offset_min, gps_lat, gps_lon)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
                     ON CONFLICT(path) DO UPDATE SET
                         filename=excluded.filename, ext=excluded.ext, kind=excluded.kind,
                         size_bytes=excluded.size_bytes, mtime=excluded.mtime,
@@ -191,7 +221,13 @@ fn ingest_rows(
                         time_confidence=excluded.time_confidence, width=excluded.width,
                         height=excluded.height, thumb=excluded.thumb, preview=excluded.preview,
                         scanned_at=excluded.scanned_at,
-                        source_id=COALESCE(excluded.source_id, media.source_id)",
+                        source_id=COALESCE(excluded.source_id, media.source_id),
+                        batch_id=excluded.batch_id,
+                        device_id=COALESCE(excluded.device_id, media.device_id),
+                        camera_make=excluded.camera_make, camera_model=excluded.camera_model,
+                        software=excluded.software, exif_offset_min=excluded.exif_offset_min,
+                        gps_lat=excluded.gps_lat, gps_lon=excluded.gps_lon
+                    RETURNING id",
                 )
                 .expect("准备 upsert 失败");
             for out in &results {
@@ -199,8 +235,9 @@ fn ingest_rows(
                     Outcome::Unchanged => counts.unchanged += 1,
                     Outcome::Skipped(_) => counts.skipped += 1,
                     Outcome::Done(m) => {
-                        let n = stmt
-                            .execute(rusqlite::params![
+                        let device_id = m.device_id.or(default_device);
+                        let media_id: rusqlite::Result<i64> = stmt.query_row(
+                            rusqlite::params![
                                 m.path,
                                 m.filename,
                                 m.ext,
@@ -218,13 +255,58 @@ fn ingest_rows(
                                 m.preview,
                                 db::now_secs(),
                                 m.source_id,
-                            ]);
-                        // 以前这里 unwrap_or(0) 再把 0 当成「没变化」——
-                        // 结果是照片根本没入库，界面却报「全部未变」。现在单独计数。
-                        match n {
-                            Ok(v) if v > 0 => counts.inserted_or_updated += 1,
-                            _ => counts.failed += 1,
+                                m.batch_id,
+                                device_id,
+                                m.camera_make,
+                                m.camera_model,
+                                m.software,
+                                m.exif_offset_min,
+                                m.gps_lat,
+                                m.gps_lon,
+                            ],
+                            |r| r.get(0),
+                        );
+                        let Ok(media_id) = media_id else {
+                            counts.failed += 1;
+                            continue;
+                        };
+                        let asset_id = match asset::upsert_asset(&tx, &m.hash, m.kind, &m.phash) {
+                            Ok(id) => id,
+                            Err(e) => {
+                                eprintln!("[asset] upsert 失败: {e}");
+                                counts.failed += 1;
+                                continue;
+                            }
+                        };
+                        if let Err(e) = tx.execute(
+                            "UPDATE media SET asset_id = ?1 WHERE id = ?2",
+                            rusqlite::params![asset_id, media_id],
+                        ) {
+                            eprintln!("[asset] 回填 media.asset_id 失败: {e}");
+                            counts.failed += 1;
+                            continue;
                         }
+                        let carrier = asset::CarrierInput {
+                            asset_id,
+                            source_id: m.source_id,
+                            media_id,
+                            locator: &m.locator,
+                            locator_kind: &m.locator_kind,
+                            cached_path: &m.path,
+                            size_bytes: m.size,
+                            mtime: Some(m.mtime),
+                            etag: m.etag.as_deref(),
+                            availability: "local",
+                            device_id,
+                            batch_id: m.batch_id,
+                            meta_json: &m.meta_json,
+                        };
+                        if let Err(e) = asset::upsert_carrier(&tx, &carrier) {
+                            eprintln!("[asset] upsert carrier 失败: {e}");
+                            counts.failed += 1;
+                            continue;
+                        }
+                        counts.inserted_or_updated += 1;
                     }
                 }
             }
@@ -314,6 +396,13 @@ fn collect_files(root: &Path) -> Vec<FileRow> {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0),
                 time_hint: None,
+                locator: p.to_string_lossy().into_owned(),
+                locator_kind: "path".into(),
+                etag: None,
+                batch_id: None,
+                device_id: None,
+                metadata: meta::ExifMeta::default(),
+                meta_json: "{}".into(),
             })
         })
         .collect()
@@ -322,7 +411,7 @@ fn collect_files(root: &Path) -> Vec<FileRow> {
 fn process_file(
     f: &FileRow,
     known_paths: &HashMap<String, (i64, i64)>,
-    known_hash: &HashMap<String, MediaInsert>,
+    known_hash: &HashMap<String, CachedAnalysis>,
     thumb_dir: &Path,
     source_id: Option<i64>,
 ) -> Outcome {
@@ -333,6 +422,13 @@ fn process_file(
     let Some(hash) = sha256_file(&f.path) else {
         return Outcome::Skipped(path_str);
     };
+    let locator = if f.locator.is_empty() { path_str.clone() } else { f.locator.clone() };
+    let mut exif = if f.is_video {
+        meta::ExifMeta::default()
+    } else {
+        meta::extract(&f.path)
+    };
+    exif.overlay(&f.metadata);
     let t = match f.time_hint {
         Some(secs) => timefix::TimeFound { secs, source: "图库记录时间", confidence: 3 },
         None => timefix::recover(&f.path, &f.filename, f.is_video, f.mtime),
@@ -378,6 +474,18 @@ fn process_file(
         thumb,
         preview,
         source_id,
+        locator,
+        locator_kind: if f.locator_kind.is_empty() { "path".into() } else { f.locator_kind.clone() },
+        etag: f.etag.clone(),
+        batch_id: f.batch_id,
+        device_id: f.device_id,
+        meta_json: if f.meta_json.is_empty() { "{}".into() } else { f.meta_json.clone() },
+        camera_make: exif.camera_make,
+        camera_model: exif.camera_model,
+        software: exif.software,
+        exif_offset_min: exif.exif_offset_min,
+        gps_lat: exif.gps_lat,
+        gps_lon: exif.gps_lon,
     }))
 }
 
@@ -641,6 +749,66 @@ mod tests {
         assert_eq!(s.inserted, 0);
         assert_eq!(s.failed, 2, "两张写入失败都要计数");
         assert_eq!(s.unchanged, 0, "失败不是「未变化」");
+    }
+
+    #[test]
+    fn scan_writes_exif_metadata_and_pool_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        std::fs::create_dir_all(&root).unwrap();
+        let p = root.join("exif.jpg");
+        std::fs::write(&p, crate::meta::sample_jpeg_with_exif()).unwrap();
+        let mut conn = db::init(&dir.path().join("t.db")).unwrap();
+        let s = scan_core(&root, &mut conn, &dir.path().join("th"), &|_, _, _| {}, &|| false, None);
+        assert_eq!(s.inserted, 1);
+        assert_eq!(s.failed, 0);
+
+        let (make, model, software, offset, lat, lon, asset_id): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            Option<f64>,
+            Option<f64>,
+            Option<i64>,
+        ) = conn
+            .query_row(
+                "SELECT camera_make, camera_model, software, exif_offset_min, gps_lat, gps_lon, asset_id
+                 FROM media WHERE filename = 'exif.jpg'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(make.as_deref(), Some("Canon"));
+        assert_eq!(model.as_deref(), Some("EOS R6"));
+        assert_eq!(software.as_deref(), Some("Firmware 1.0"));
+        assert_eq!(offset, Some(480));
+        assert!((lat.unwrap() - 31.225).abs() < 1e-6);
+        assert!((lon.unwrap() - 121.466_666_67).abs() < 1e-6);
+        assert!(asset_id.is_some(), "扫描时应建立 asset 关联");
+
+        let (carriers, primaries): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(is_primary), 0) FROM carriers WHERE locator = ?1",
+                [p.to_string_lossy().to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((carriers, primaries), (1, 1));
+        let media_source: Option<i64> = conn
+            .query_row("SELECT source_id FROM media WHERE filename = 'exif.jpg'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(media_source, None);
     }
 
 }
