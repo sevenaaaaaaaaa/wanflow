@@ -20,7 +20,8 @@
 **验证**：
 - `npm run typecheck`、`npm run lint`、`npm run build` 通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml`：**120 passed / 0 failed / 2 ignored**。
-- macOS dmg `WanFlow_0.3.1_aarch64.dmg` 20,784,901 B，sha256 `e8484818beaee9f376a967373dbb9e45e371c765f29533396fb700a7a04ff02d`（`hdiutil verify` 通过，Info.plist 版本 0.3.1）；Windows artifact 见 STATE.md 与 Release 资产。
+- macOS dmg `WanFlow_0.3.1_aarch64.dmg` 20,784,901 B（19.82 MiB），sha256 `e8484818beaee9f376a967373dbb9e45e371c765f29533396fb700a7a04ff02d`（`hdiutil verify` 通过，Info.plist 版本 0.3.1）；GitHub Release `v0.3.1` 已上传。
+- Windows（GitHub Actions run `50500166344`，windows-latest）：`cargo test --lib` **119 passed / 0 failed / 2 ignored**；`npm run tauri build` 产出并上传 Release：`WanFlow_0.3.1_x64-setup.exe` 10,941,735 B（sha256 `d431cf4b624513bdc8c70fc6f5036df0f46339f32806ac47716d136a36713aec`）与 `WanFlow_0.3.1_x64_en-US.msi` 24,981,504 B（sha256 `e1ce20ca1c885cb014fcd71c5d56b39c2388d72d7150f4843a821f7feba1102a`）。首次 Windows CI 暴露并修复 `wanpack::tests::swap_backup_keeps_wal_and_recent_commits` 在 Windows 文件锁下的测试问题（`e615f5f`，仅测试）。
 - 本报告只含代码与构建验证；未做真机 UI 点测。
 
 **回滚**：`git revert <跨平台修正 sha> <发布 sha>`；已发布 tag 不删，发新版本修。
