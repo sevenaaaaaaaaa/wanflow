@@ -96,6 +96,7 @@ pub fn run() {
             commands::cancel_task,
             commands::list_media,
             commands::asset_carriers,
+            commands::photos_meta_facets,
             commands::stats,
             commands::set_decision,
             commands::develop_page,

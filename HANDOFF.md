@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 5 批：照片图库相簿 / 关键词 / 人物筛选
+
+**做到哪**：
+- `commands.rs`：
+  - `ListQuery` 新增 `photos_album` / `photos_keyword` / `photos_person`；`push_photos_meta_filters` 用 `json_each` 对 `carriers.meta_json` 的 `albums` / `keywords` / `persons` 数组做精确文本匹配；值用单引号转义，带注入测试。
+  - 新增 `PhotosMetaFacets` / `MetaFacet` 与 `photos_meta_facets` 命令（`photos_meta_facets_conn` 可测）：按 `COUNT(DISTINCT media_id)` 聚合相簿/关键词/人物，按数量降序、名称排序，每类最多 200 个；损坏 JSON 回退 `{}`。
+  - 新增单测 `photos_meta_facets_and_array_filters`（facets 统计、带引号相簿名、注入字符串、关键词/人物/组合筛选）。
+- `projects.rs`：`ProjectQuery` 新增三个字段，`is_empty` / `push_where` / `to_list_query` 全链路接入，智能项目可保存并计数。
+- 前端：
+  - `src/api.ts`：`MetaFacet` / `PhotosMetaFacets`、`photosMetaFacets()`、`listMedia` 与 `ProjectQuery` 新增三个字段。
+  - `App.vue`：`refresh` 先取 facets 并校验已选值；网格筛选条新增「图库」分组三个下拉（全部相簿/全部关键词/全部人物，带数量）；`resetFilters` 清空；当前筛选摘要与智能项目保存包含三项；命令面板可清除对应筛选。
+  - `styles.css`：`.subbar-select` token 色样式。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**120 passed / 0 failed / 2 ignored**。
+- 本次改动 `.vue` 硬编码颜色检查：`✓ 本次改动无硬编码颜色`。
+- 未做真机 UI 点测。
+
+**回滚**：`git revert <本次提交 sha>`（无 schema 改动，旧库直接可用）。
+
+**为什么停**：Photos 元数据筛选闭环与测试完成；下一步可真机验收第 2–5 批，再推进 WebDAV/NAS 远端引用式或时间证据诊断。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 4 批：照片元数据详情 + 图库收藏筛选
 
 **做到哪**：

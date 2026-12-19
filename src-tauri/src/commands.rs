@@ -679,6 +679,10 @@ pub struct ListQuery {
     pub project_id: Option<i64>,
     /// 只看照片图库（Photos）里标为收藏的照片
     pub favorite_only: Option<bool>,
+    /// 照片图库相簿名 / 关键词 / 人物（来自 Photos 副本 meta_json）
+    pub photos_album: Option<String>,
+    pub photos_keyword: Option<String>,
+    pub photos_person: Option<String>,
     /// 折叠同一素材的多个副本：每个 asset 只返回一条（默认关闭，行为不变）
     #[serde(default)]
     pub collapse_duplicates: Option<bool>,
@@ -811,6 +815,35 @@ pub(crate) fn push_favorite_filter(where_clauses: &mut Vec<String>, favorite_onl
     }
 }
 
+fn sql_literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+fn push_photos_array_filter(where_clauses: &mut Vec<String>, field: &str, value: Option<&str>) {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let lit = sql_literal(value);
+    where_clauses.push(format!(
+        "EXISTS (
+            SELECT 1 FROM carriers c,
+                 json_each(CASE WHEN json_valid(c.meta_json) THEN c.meta_json ELSE '{{}}' END, '$.{field}') je
+            WHERE c.media_id = m.id AND je.type = 'text' AND je.value = {lit}
+        )"
+    ));
+}
+
+pub(crate) fn push_photos_meta_filters(
+    where_clauses: &mut Vec<String>,
+    album: Option<&str>,
+    keyword: Option<&str>,
+    person: Option<&str>,
+) {
+    push_photos_array_filter(where_clauses, "albums", album);
+    push_photos_array_filter(where_clauses, "keywords", keyword);
+    push_photos_array_filter(where_clauses, "persons", person);
+}
+
 pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<ListResult> {
     let mut where_clauses = vec!["1=1".to_string()];
     push_media_filters(
@@ -824,6 +857,12 @@ pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite:
         query.device_id,
     );
     push_favorite_filter(&mut where_clauses, query.favorite_only.unwrap_or(false));
+    push_photos_meta_filters(
+        &mut where_clauses,
+        query.photos_album.as_deref(),
+        query.photos_keyword.as_deref(),
+        query.photos_person.as_deref(),
+    );
     if let Some(project_id) = query.project_id {
         where_clauses.extend(crate::projects::project_where_clauses(conn, project_id)?);
     }
@@ -1160,6 +1199,57 @@ fn attach_media_metadata(conn: &Connection, items: &mut [MediaItem]) -> rusqlite
         }
     }
     Ok(())
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MetaFacet {
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotosMetaFacets {
+    pub albums: Vec<MetaFacet>,
+    pub keywords: Vec<MetaFacet>,
+    pub persons: Vec<MetaFacet>,
+}
+
+fn photos_facets_for(conn: &Connection, field: &str) -> rusqlite::Result<Vec<MetaFacet>> {
+    let sql = format!(
+        "SELECT TRIM(CAST(je.value AS TEXT)) AS name, COUNT(DISTINCT c.media_id) AS n
+         FROM carriers c,
+              json_each(CASE WHEN json_valid(c.meta_json) THEN c.meta_json ELSE '{{}}' END, '$.{field}') je
+         WHERE c.media_id IS NOT NULL
+           AND je.type = 'text'
+           AND TRIM(CAST(je.value AS TEXT)) <> ''
+         GROUP BY TRIM(CAST(je.value AS TEXT))
+         ORDER BY n DESC, name COLLATE NOCASE
+         LIMIT 200"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |r| {
+        Ok(MetaFacet {
+            name: r.get(0)?,
+            count: r.get(1)?,
+        })
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub fn photos_meta_facets(state: State<'_, AppState>) -> Result<PhotosMetaFacets, String> {
+    let conn = lock(&state.db);
+    photos_meta_facets_conn(&conn).map_err(|e| e.to_string())
+}
+
+pub(crate) fn photos_meta_facets_conn(conn: &Connection) -> rusqlite::Result<PhotosMetaFacets> {
+    Ok(PhotosMetaFacets {
+        albums: photos_facets_for(conn, "albums")?,
+        keywords: photos_facets_for(conn, "keywords")?,
+        persons: photos_facets_for(conn, "persons")?,
+    })
 }
 
 #[tauri::command]
@@ -2260,6 +2350,9 @@ mod guard_tests {
                 device_id: None,
                 project_id: None,
                 favorite_only: None,
+                photos_album: None,
+                photos_keyword: None,
+                photos_person: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2287,6 +2380,9 @@ mod guard_tests {
                 device_id: None,
                 project_id: None,
                 favorite_only: None,
+                photos_album: None,
+                photos_keyword: None,
+                photos_person: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2327,6 +2423,9 @@ mod guard_tests {
                 device_id: None,
                 project_id: None,
                 favorite_only: None,
+                photos_album: None,
+                photos_keyword: None,
+                photos_person: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2353,6 +2452,9 @@ mod guard_tests {
                 device_id: None,
                 project_id: None,
                 favorite_only: None,
+                photos_album: None,
+                photos_keyword: None,
+                photos_person: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2420,6 +2522,9 @@ mod guard_tests {
                 device_id: None,
                 project_id: None,
                 favorite_only: None,
+                photos_album: None,
+                photos_keyword: None,
+                photos_person: None,
                 collapse_duplicates: Some(true),
                 offset: None,
                 limit: Some(50),
@@ -2487,6 +2592,9 @@ mod guard_tests {
             device_id: None,
             project_id: None,
             favorite_only: None,
+            photos_album: None,
+            photos_keyword: None,
+            photos_person: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),
@@ -2626,6 +2734,9 @@ mod guard_tests {
             device_id: None,
             project_id: None,
             favorite_only,
+            photos_album: None,
+            photos_keyword: None,
+            photos_person: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),
@@ -2648,6 +2759,91 @@ mod guard_tests {
         let fav = list_media_conn(&conn, &base(Some(true))).unwrap();
         assert_eq!(fav.total, 1);
         assert_eq!(fav.items[0].id, ids[0]);
+    }
+
+    #[test]
+    fn photos_meta_facets_and_array_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert!(ids.len() >= 2);
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (20, 'photos', '照片图库', 0)",
+            [],
+        )
+        .unwrap();
+        let asset = crate::asset::upsert_asset(&conn, "photos-facets", "image", "").unwrap();
+        crate::asset::upsert_carrier(
+            &conn,
+            &crate::asset::CarrierInput {
+                asset_id: asset,
+                source_id: Some(20),
+                media_id: ids[0],
+                locator: "uuid-facet",
+                locator_kind: "photos_uuid",
+                cached_path: "/tmp/a.jpg",
+                size_bytes: 10,
+                mtime: Some(1),
+                etag: None,
+                availability: "local",
+                device_id: Some(1),
+                batch_id: None,
+                meta_json: r#"{"favorite":true,"albums":["家庭","O'Brien"],"keywords":["宝宝","旅行"],"persons":["糖糖"]}"#,
+            },
+        )
+        .unwrap();
+
+        let facets = photos_meta_facets_conn(&conn).unwrap();
+        assert_eq!(facets.albums.len(), 2);
+        assert!(facets.albums.iter().any(|f| f.name == "O'Brien" && f.count == 1));
+        assert!(facets.keywords.iter().any(|f| f.name == "宝宝" && f.count == 1));
+        assert!(facets.persons.iter().any(|f| f.name == "糖糖" && f.count == 1));
+
+        let base = || ListQuery {
+            decision: None,
+            sort: Some("added".into()),
+            dir: Some("asc".into()),
+            dup_only: None,
+            tag_id: None,
+            album_id: None,
+            person_id: None,
+            source_id: None,
+            device_id: None,
+            project_id: None,
+            favorite_only: None,
+            photos_album: None,
+            photos_keyword: None,
+            photos_person: None,
+            collapse_duplicates: None,
+            offset: None,
+            limit: Some(50),
+        };
+        let mut q = base();
+        q.photos_album = Some("O'Brien".into());
+        let by_album = list_media_conn(&conn, &q).unwrap();
+        assert_eq!(by_album.total, 1);
+        assert_eq!(by_album.items[0].id, ids[0]);
+
+        // 引号不会变成 SQL 注入
+        let mut q = base();
+        q.photos_album = Some("x' OR 1=1 --".into());
+        assert_eq!(list_media_conn(&conn, &q).unwrap().total, 0);
+
+        let mut q = base();
+        q.photos_keyword = Some("旅行".into());
+        assert_eq!(list_media_conn(&conn, &q).unwrap().total, 1);
+
+        let mut q = base();
+        q.photos_person = Some("糖糖".into());
+        assert_eq!(list_media_conn(&conn, &q).unwrap().total, 1);
+
+        let mut q = base();
+        q.photos_album = Some("家庭".into());
+        q.photos_keyword = Some("不存在".into());
+        assert_eq!(list_media_conn(&conn, &q).unwrap().total, 0);
     }
 
 }

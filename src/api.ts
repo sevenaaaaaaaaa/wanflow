@@ -53,6 +53,17 @@ export interface SourceMeta {
   [key: string]: unknown;
 }
 
+export interface MetaFacet {
+  name: string;
+  count: number;
+}
+
+export interface PhotosMetaFacets {
+  albums: MetaFacet[];
+  keywords: MetaFacet[];
+  persons: MetaFacet[];
+}
+
 export interface MediaMetadata {
   cameraMake: string | null;
   cameraModel: string | null;
@@ -265,6 +276,9 @@ export interface ProjectQuery {
   sourceId?: number | null;
   deviceId?: number | null;
   favoriteOnly?: boolean | null;
+  photosAlbum?: string | null;
+  photosKeyword?: string | null;
+  photosPerson?: string | null;
 }
 
 export interface ProjectItem {
@@ -546,11 +560,15 @@ export const api = {
     deviceId?: number;
     projectId?: number;
     favoriteOnly?: boolean;
+    photosAlbum?: string;
+    photosKeyword?: string;
+    photosPerson?: string;
     collapseDuplicates?: boolean;
     offset?: number;
     limit?: number;
   }) => invoke<ListResult>("list_media", { query }),
   assetCarriers: (assetId: number) => invoke<CarrierItem[]>("asset_carriers", { assetId }),
+  photosMetaFacets: () => invoke<PhotosMetaFacets>("photos_meta_facets"),
   stats: () => invoke<Stats>("stats"),
   rebuildScenes: () => invoke<RebuildScenesStats>("rebuild_scenes"),
   setDecision: (ids: number[], decision: string | null, stars: number | null) =>

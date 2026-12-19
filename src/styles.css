@@ -820,6 +820,17 @@ kbd {
   margin: 0 var(--sp-4);
   flex-shrink: 0;
 }
+.subbar-select {
+  flex: none;
+  max-width: 180px;
+  padding: var(--sp-2) var(--sp-6);
+  font-size: var(--fs-2);
+  border: 0.5px solid var(--border-1);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.subbar-select:hover { border-color: var(--border-2); color: var(--text-1); }
 .subchip {
   display: inline-flex;
   align-items: center;

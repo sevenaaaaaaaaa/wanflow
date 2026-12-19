@@ -24,6 +24,9 @@ pub struct ProjectQuery {
     pub source_id: Option<i64>,
     pub device_id: Option<i64>,
     pub favorite_only: Option<bool>,
+    pub photos_album: Option<String>,
+    pub photos_keyword: Option<String>,
+    pub photos_person: Option<String>,
 }
 
 impl ProjectQuery {
@@ -36,6 +39,9 @@ impl ProjectQuery {
             && self.source_id.is_none()
             && self.device_id.is_none()
             && !self.favorite_only.unwrap_or(false)
+            && self.photos_album.is_none()
+            && self.photos_keyword.is_none()
+            && self.photos_person.is_none()
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -62,6 +68,12 @@ impl ProjectQuery {
             self.device_id,
         );
         crate::commands::push_favorite_filter(where_clauses, self.favorite_only.unwrap_or(false));
+        crate::commands::push_photos_meta_filters(
+            where_clauses,
+            self.photos_album.as_deref(),
+            self.photos_keyword.as_deref(),
+            self.photos_person.as_deref(),
+        );
     }
 
     fn to_list_query(&self) -> ListQuery {
@@ -77,6 +89,9 @@ impl ProjectQuery {
             device_id: self.device_id,
             project_id: None,
             favorite_only: self.favorite_only,
+            photos_album: self.photos_album.clone(),
+            photos_keyword: self.photos_keyword.clone(),
+            photos_person: self.photos_person.clone(),
             collapse_duplicates: None,
             offset: None,
             limit: Some(1),
@@ -441,6 +456,9 @@ mod tests {
             device_id: None,
             project_id: Some(pid),
             favorite_only: None,
+            photos_album: None,
+            photos_keyword: None,
+            photos_person: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),
@@ -528,6 +546,9 @@ mod tests {
             device_id: None,
             project_id: Some(pid),
             favorite_only: None,
+            photos_album: None,
+            photos_keyword: None,
+            photos_person: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),

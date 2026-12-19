@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import {
   api, fmtBytes, type AlbumItem, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
-  type ProjectItem, type ProjectQuery,
+  type ProjectItem, type ProjectQuery, type PhotosMetaFacets,
 } from "./api";
 import EmptyState from "./components/EmptyState.vue";
 import PhotoGrid from "./components/PhotoGrid.vue";
@@ -47,6 +47,10 @@ const albums = ref<AlbumItem[]>([]);
 const albumFilter = ref<AlbumItem | null>(null);
 const projects = ref<ProjectItem[]>([]);
 const projectFilter = ref<ProjectItem | null>(null);
+const photosFacets = ref<PhotosMetaFacets>({ albums: [], keywords: [], persons: [] });
+const photosAlbum = ref<string | null>(null);
+const photosKeyword = ref<string | null>(null);
+const photosPerson = ref<string | null>(null);
 const personFilter = ref<{ id: number; name: string } | null>(null);
 const sourceFilter = ref<{ id: number; label: string } | null>(null);
 const deviceFilter = ref<{ id: number; name: string } | null>(null);
@@ -156,6 +160,17 @@ async function refresh() {
       const updated = ps.find((p) => p.id === projectFilter.value?.id) ?? null;
       projectFilter.value = updated;
     }
+    const facets = await api.photosMetaFacets();
+    photosFacets.value = facets;
+    if (photosAlbum.value && !facets.albums.some((a) => a.name === photosAlbum.value)) {
+      photosAlbum.value = null;
+    }
+    if (photosKeyword.value && !facets.keywords.some((k) => k.name === photosKeyword.value)) {
+      photosKeyword.value = null;
+    }
+    if (photosPerson.value && !facets.persons.some((p) => p.name === photosPerson.value)) {
+      photosPerson.value = null;
+    }
     const r = await api.listMedia({
       decision: filter.value === "all" ? undefined : filter.value,
       sort: sort.value,
@@ -169,6 +184,9 @@ async function refresh() {
       deviceId: deviceFilter.value?.id,
       projectId: projectFilter.value?.id,
       favoriteOnly: favoriteOnly.value || undefined,
+      photosAlbum: photosAlbum.value ?? undefined,
+      photosKeyword: photosKeyword.value ?? undefined,
+      photosPerson: photosPerson.value ?? undefined,
       limit: 500,
     });
     items.value = r.items;
@@ -297,6 +315,9 @@ function resetFilters() {
   projectFilter.value = null;
   dupOnly.value = false;
   favoriteOnly.value = false;
+  photosAlbum.value = null;
+  photosKeyword.value = null;
+  photosPerson.value = null;
   selection.value = new Set();
   refresh();
 }
@@ -363,6 +384,24 @@ function setProjectFilter(p: ProjectItem | null) {
 }
 
 // 打开项目时清掉其它筛选，保证看到的是项目本身；之后仍可再叠筛选。
+function setPhotosAlbum(v: string) {
+  photosAlbum.value = v || null;
+  selection.value = new Set();
+  refresh();
+}
+
+function setPhotosKeyword(v: string) {
+  photosKeyword.value = v || null;
+  selection.value = new Set();
+  refresh();
+}
+
+function setPhotosPerson(v: string) {
+  photosPerson.value = v || null;
+  selection.value = new Set();
+  refresh();
+}
+
 function browseProject(p: ProjectItem) {
   showProject.value = false;
   filter.value = "all";
@@ -404,6 +443,9 @@ const currentProjectQuery = computed<ProjectQuery | null>(() => {
   if (filter.value !== "all") q.decision = filter.value;
   if (dupOnly.value) q.dupOnly = true;
   if (favoriteOnly.value) q.favoriteOnly = true;
+  if (photosAlbum.value) q.photosAlbum = photosAlbum.value;
+  if (photosKeyword.value) q.photosKeyword = photosKeyword.value;
+  if (photosPerson.value) q.photosPerson = photosPerson.value;
   if (tagFilter.value) q.tagId = tagFilter.value.id;
   if (albumFilter.value) q.albumId = albumFilter.value.id;
   if (personFilter.value) q.personId = personFilter.value.id;
@@ -418,6 +460,9 @@ const currentFilterLabel = computed(() => {
   }
   if (dupOnly.value) parts.push("仅重复组");
   if (favoriteOnly.value) parts.push("仅图库收藏");
+  if (photosAlbum.value) parts.push(`图库相簿：${photosAlbum.value}`);
+  if (photosKeyword.value) parts.push(`图库关键词：${photosKeyword.value}`);
+  if (photosPerson.value) parts.push(`图库人物：${photosPerson.value}`);
   if (personFilter.value) parts.push(`家人：${personFilter.value.name}`);
   if (sourceFilter.value) parts.push(`来源：${sourceFilter.value.label}`);
   if (deviceFilter.value) parts.push(`设备：${deviceFilter.value.name}`);
@@ -711,6 +756,9 @@ const commands = computed<Cmd[]>(() => {
     ...(albumFilter.value ? [{ id: "album-clear", group: "整理·精选集", label: "清除精选集筛选", run: () => setAlbumFilter(null) } as Cmd] : []),
     ...projects.value.map<Cmd>((p) => ({ id: `project-${p.id}`, group: "整理·项目", label: `只看项目「${p.name}」`, hint: `${p.count} 张`, run: () => browseProject(p) })),
     ...(projectFilter.value ? [{ id: "project-clear", group: "整理·项目", label: "清除项目筛选", run: () => setProjectFilter(null) } as Cmd] : []),
+    ...(photosAlbum.value ? [{ id: "photos-album-clear", group: "整理·图库", label: "清除图库相簿筛选", run: () => setPhotosAlbum("") } as Cmd] : []),
+    ...(photosKeyword.value ? [{ id: "photos-keyword-clear", group: "整理·图库", label: "清除图库关键词筛选", run: () => setPhotosKeyword("") } as Cmd] : []),
+    ...(photosPerson.value ? [{ id: "photos-person-clear", group: "整理·图库", label: "清除图库人物筛选", run: () => setPhotosPerson("") } as Cmd] : []),
     { id: "tag", group: "整理", label: "打标签…", hint: sel.length ? `${sel.length} 张` : "先选照片", run: () => { if (sel.length) showTag.value = true; } },
     ...tags.value.map<Cmd>((t) => ({ id: `tag-${t.id}`, group: "整理·标签", label: `只看标签「${t.name}」`, hint: `${t.count} 张`, run: () => setTagFilter(t) })),
     ...(tagFilter.value ? [{ id: "tag-clear", group: "整理·标签", label: "清除标签筛选", run: () => setTagFilter(null) } as Cmd] : []),
@@ -962,9 +1010,9 @@ function topbarLeave() {
     <!-- 网格视图常驻筛选条（精选集 + 标签） -->
     <div
       class="subbar"
-      v-if="hasLibrary && view === 'grid' && (activeProjects.length > 0 || projectFilter || personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+      v-if="hasLibrary && view === 'grid' && (activeProjects.length > 0 || projectFilter || personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter || photosFacets.albums.length > 0 || photosFacets.keywords.length > 0 || photosFacets.persons.length > 0 || photosAlbum || photosKeyword || photosPerson)"
       role="region"
-      aria-label="项目、人物、来源、设备、精选集与标签筛选"
+      aria-label="项目、人物、来源、设备、精选集、标签与照片图库筛选"
     >
       <template v-if="activeProjects.length > 0 || projectFilter">
         <span class="subbar-label"><Icon name="project" :size="12" /> 项目</span>
@@ -1093,6 +1141,57 @@ function topbarLeave() {
           <span>#{{ t.name }}</span>
           <em>{{ t.count }}</em>
         </button>
+      </template>
+
+      <span
+        v-if="(activeProjects.length > 0 || projectFilter || personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter) && (photosFacets.albums.length > 0 || photosFacets.keywords.length > 0 || photosFacets.persons.length > 0 || photosAlbum || photosKeyword || photosPerson)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
+      <template
+        v-if="photosFacets.albums.length > 0 || photosFacets.keywords.length > 0 || photosFacets.persons.length > 0 || photosAlbum || photosKeyword || photosPerson"
+      >
+        <span class="subbar-label"><Icon name="image" :size="12" /> 图库</span>
+        <select
+          v-if="photosFacets.albums.length > 0"
+          class="subbar-select"
+          :value="photosAlbum ?? ''"
+          aria-label="按照片图库相簿筛选"
+          title="按照片图库相簿筛选"
+          @change="setPhotosAlbum(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">全部相簿</option>
+          <option v-for="a in photosFacets.albums" :key="a.name" :value="a.name">
+            {{ a.name }} · {{ a.count }}
+          </option>
+        </select>
+        <select
+          v-if="photosFacets.keywords.length > 0"
+          class="subbar-select"
+          :value="photosKeyword ?? ''"
+          aria-label="按照片图库关键词筛选"
+          title="按照片图库关键词筛选"
+          @change="setPhotosKeyword(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">全部关键词</option>
+          <option v-for="k in photosFacets.keywords" :key="k.name" :value="k.name">
+            {{ k.name }} · {{ k.count }}
+          </option>
+        </select>
+        <select
+          v-if="photosFacets.persons.length > 0"
+          class="subbar-select"
+          :value="photosPerson ?? ''"
+          aria-label="按照片图库人物筛选"
+          title="按照片图库人物筛选"
+          @change="setPhotosPerson(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">全部人物</option>
+          <option v-for="p in photosFacets.persons" :key="p.name" :value="p.name">
+            {{ p.name }} · {{ p.count }}
+          </option>
+        </select>
       </template>
     </div>
 
