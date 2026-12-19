@@ -23,6 +23,7 @@ pub struct ProjectQuery {
     pub person_id: Option<i64>,
     pub source_id: Option<i64>,
     pub device_id: Option<i64>,
+    pub favorite_only: Option<bool>,
 }
 
 impl ProjectQuery {
@@ -34,6 +35,7 @@ impl ProjectQuery {
             && self.person_id.is_none()
             && self.source_id.is_none()
             && self.device_id.is_none()
+            && !self.favorite_only.unwrap_or(false)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -59,6 +61,7 @@ impl ProjectQuery {
             self.source_id,
             self.device_id,
         );
+        crate::commands::push_favorite_filter(where_clauses, self.favorite_only.unwrap_or(false));
     }
 
     fn to_list_query(&self) -> ListQuery {
@@ -73,6 +76,7 @@ impl ProjectQuery {
             source_id: self.source_id,
             device_id: self.device_id,
             project_id: None,
+            favorite_only: self.favorite_only,
             collapse_duplicates: None,
             offset: None,
             limit: Some(1),
@@ -436,6 +440,7 @@ mod tests {
             source_id: None,
             device_id: None,
             project_id: Some(pid),
+            favorite_only: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),
@@ -522,6 +527,7 @@ mod tests {
             source_id: None,
             device_id: None,
             project_id: Some(pid),
+            favorite_only: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),

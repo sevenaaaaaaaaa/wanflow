@@ -39,6 +39,7 @@ const filter = ref<Filter>("all");
 const sort = ref<"time" | "name" | "size" | "stars" | "quality" | "added">("time");
 const dir = ref<"asc" | "desc">("desc");
 const dupOnly = ref(false);
+const favoriteOnly = ref(false);
 const collapseDuplicates = ref(false);
 const tags = ref<TagItem[]>([]);
 const tagFilter = ref<TagItem | null>(null);
@@ -167,6 +168,7 @@ async function refresh() {
       sourceId: sourceFilter.value?.id,
       deviceId: deviceFilter.value?.id,
       projectId: projectFilter.value?.id,
+      favoriteOnly: favoriteOnly.value || undefined,
       limit: 500,
     });
     items.value = r.items;
@@ -294,6 +296,7 @@ function resetFilters() {
   deviceFilter.value = null;
   projectFilter.value = null;
   dupOnly.value = false;
+  favoriteOnly.value = false;
   selection.value = new Set();
   refresh();
 }
@@ -400,6 +403,7 @@ const currentProjectQuery = computed<ProjectQuery | null>(() => {
   const q: ProjectQuery = {};
   if (filter.value !== "all") q.decision = filter.value;
   if (dupOnly.value) q.dupOnly = true;
+  if (favoriteOnly.value) q.favoriteOnly = true;
   if (tagFilter.value) q.tagId = tagFilter.value.id;
   if (albumFilter.value) q.albumId = albumFilter.value.id;
   if (personFilter.value) q.personId = personFilter.value.id;
@@ -413,6 +417,7 @@ const currentFilterLabel = computed(() => {
     parts.push(FILTERS.find((f) => f.key === filter.value)?.label ?? filter.value);
   }
   if (dupOnly.value) parts.push("仅重复组");
+  if (favoriteOnly.value) parts.push("仅图库收藏");
   if (personFilter.value) parts.push(`家人：${personFilter.value.name}`);
   if (sourceFilter.value) parts.push(`来源：${sourceFilter.value.label}`);
   if (deviceFilter.value) parts.push(`设备：${deviceFilter.value.name}`);
@@ -710,6 +715,7 @@ const commands = computed<Cmd[]>(() => {
     ...tags.value.map<Cmd>((t) => ({ id: `tag-${t.id}`, group: "整理·标签", label: `只看标签「${t.name}」`, hint: `${t.count} 张`, run: () => setTagFilter(t) })),
     ...(tagFilter.value ? [{ id: "tag-clear", group: "整理·标签", label: "清除标签筛选", run: () => setTagFilter(null) } as Cmd] : []),
     { id: "dup", group: "整理", label: dupOnly.value ? "显示全部（不限重复组）" : "只看重复组", run: () => { dupOnly.value = !dupOnly.value; refresh(); } },
+    { id: "favorite", group: "整理", label: favoriteOnly.value ? "显示全部（不限图库收藏）" : "只看照片图库收藏", run: () => { favoriteOnly.value = !favoriteOnly.value; refresh(); } },
     { id: "collapse", group: "整理", label: collapseDuplicates.value ? "显示全部副本（不折叠）" : "折叠同一张照片的副本", run: toggleCollapseDuplicates },
     { id: "export", group: "输出", label: "导出精选集…", kbd: "⌘E", hint: sel.length ? `${sel.length} 张选中` : "按范围", run: () => (showExport.value = true) },
     { id: "undo", group: "输出", label: "撤销上一次操作", kbd: "⌘Z", run: undo },
@@ -871,6 +877,9 @@ function topbarLeave() {
 
       <label v-if="view === 'grid'" class="hint" style="display: flex; align-items: center; gap: var(--sp-6)">
         <input type="checkbox" v-model="dupOnly" @change="refresh" /> 仅重复组
+      </label>
+      <label v-if="view === 'grid'" class="hint" style="display: flex; align-items: center; gap: var(--sp-6)">
+        <input type="checkbox" v-model="favoriteOnly" @change="refresh" /> 仅图库收藏
       </label>
 
       <select v-if="view === 'grid'" v-model="sort" @change="refresh" aria-label="排序">
@@ -1172,6 +1181,10 @@ function topbarLeave() {
           </button>
           <button v-if="projectFilter" class="tagchip" :aria-label="`清除项目筛选${projectFilter.name}`" @click="setProjectFilter(null)">
             <Icon name="project" :size="12" /> {{ projectFilter.name }} · {{ projectFilter.count }}
+            <Icon name="x" :size="11" />
+          </button>
+          <button v-if="favoriteOnly" class="tagchip" aria-label="清除图库收藏筛选" @click="favoriteOnly = false; refresh()">
+            <Icon name="star" :size="12" /> 图库收藏
             <Icon name="x" :size="11" />
           </button>
         </div>

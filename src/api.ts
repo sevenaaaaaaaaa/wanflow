@@ -31,6 +31,36 @@ export interface MediaItem {
   carrierCount: number;
   /** 当前生效的标签名列表 */
   tags?: string[];
+  /** 相机 / GPS / 来源系统元数据（Photos 等） */
+  metadata?: MediaMetadata | null;
+}
+
+export interface SourceMeta {
+  uuid?: string | null;
+  favorite?: boolean | null;
+  albums?: string[] | null;
+  keywords?: string[] | null;
+  persons?: (string | { name?: string })[] | null;
+  location?: unknown;
+  title?: string | null;
+  description?: string | null;
+  date?: string | null;
+  date_added?: string | null;
+  isphoto?: boolean | null;
+  ismovie?: boolean | null;
+  width?: number | null;
+  height?: number | null;
+  [key: string]: unknown;
+}
+
+export interface MediaMetadata {
+  cameraMake: string | null;
+  cameraModel: string | null;
+  software: string | null;
+  exifOffsetMin: number | null;
+  gpsLat: number | null;
+  gpsLon: number | null;
+  sourceMeta: SourceMeta | null;
 }
 
 export interface ListResult {
@@ -234,6 +264,7 @@ export interface ProjectQuery {
   personId?: number | null;
   sourceId?: number | null;
   deviceId?: number | null;
+  favoriteOnly?: boolean | null;
 }
 
 export interface ProjectItem {
@@ -514,6 +545,7 @@ export const api = {
     sourceId?: number;
     deviceId?: number;
     projectId?: number;
+    favoriteOnly?: boolean;
     collapseDuplicates?: boolean;
     offset?: number;
     limit?: number;

@@ -677,11 +677,26 @@ pub struct ListQuery {
     pub device_id: Option<i64>,
     /// 只看某个项目/智能项目：手工项目按成员，智能项目展开保存的筛选条件
     pub project_id: Option<i64>,
+    /// 只看照片图库（Photos）里标为收藏的照片
+    pub favorite_only: Option<bool>,
     /// 折叠同一素材的多个副本：每个 asset 只返回一条（默认关闭，行为不变）
     #[serde(default)]
     pub collapse_duplicates: Option<bool>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaMetadata {
+    pub camera_make: Option<String>,
+    pub camera_model: Option<String>,
+    pub software: Option<String>,
+    pub exif_offset_min: Option<i64>,
+    pub gps_lat: Option<f64>,
+    pub gps_lon: Option<f64>,
+    /// 来源系统元数据（Photos：favorite/keywords/albums/persons/title/description 等）
+    pub source_meta: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Clone)]
@@ -721,6 +736,9 @@ pub struct MediaItem {
     /// 当前生效的标签名列表（按名称排序）
     #[serde(default)]
     pub tags: Vec<String>,
+    /// 相机 / GPS / 来源系统元数据（独立查询回填）
+    #[serde(default)]
+    pub metadata: Option<MediaMetadata>,
 }
 
 #[derive(Serialize)]
@@ -784,6 +802,15 @@ pub(crate) fn push_media_filters(
     }
 }
 
+pub(crate) fn push_favorite_filter(where_clauses: &mut Vec<String>, favorite_only: bool) {
+    if favorite_only {
+        where_clauses.push(
+            "EXISTS (SELECT 1 FROM carriers c WHERE c.media_id = m.id AND json_valid(c.meta_json) AND json_extract(c.meta_json, '$.favorite') = 1)"
+                .into(),
+        );
+    }
+}
+
 pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<ListResult> {
     let mut where_clauses = vec!["1=1".to_string()];
     push_media_filters(
@@ -796,6 +823,7 @@ pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite:
         query.source_id,
         query.device_id,
     );
+    push_favorite_filter(&mut where_clauses, query.favorite_only.unwrap_or(false));
     if let Some(project_id) = query.project_id {
         where_clauses.extend(crate::projects::project_where_clauses(conn, project_id)?);
     }
@@ -879,6 +907,7 @@ pub(crate) fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite:
         .collect();
     attach_media_pool(conn, &mut items)?;
     attach_tags(conn, &mut items)?;
+    attach_media_metadata(conn, &mut items)?;
 
     Ok(ListResult { items, total })
 }
@@ -1051,6 +1080,88 @@ fn attach_tags(conn: &Connection, items: &mut [MediaItem]) -> rusqlite::Result<(
     Ok(())
 }
 
+/// 批量回填相机 / GPS / 来源系统元数据（Photos 等），同样不动 MEDIA_COLS 列序。
+fn attach_media_metadata(conn: &Connection, items: &mut [MediaItem]) -> rusqlite::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let id_list = items
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut by_id: std::collections::HashMap<i64, MediaMetadata> = std::collections::HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id, camera_make, camera_model, software, exif_offset_min, gps_lat, gps_lon
+             FROM media WHERE id IN ({id_list})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                MediaMetadata {
+                    camera_make: r.get(1)?,
+                    camera_model: r.get(2)?,
+                    software: r.get(3)?,
+                    exif_offset_min: r.get(4)?,
+                    gps_lat: r.get(5)?,
+                    gps_lon: r.get(6)?,
+                    source_meta: None,
+                },
+            ))
+        })?;
+        for row in rows.flatten() {
+            by_id.insert(row.0, row.1);
+        }
+    }
+    {
+        let sql = format!(
+            "SELECT c.media_id, c.meta_json
+             FROM carriers c
+             LEFT JOIN sources s ON s.id = c.source_id
+             WHERE c.media_id IN ({id_list})
+             ORDER BY CASE WHEN s.kind = 'photos' THEN 0 ELSE 1 END, c.is_primary DESC, c.id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for (media_id, raw) in rows.flatten() {
+            let Some(meta) = by_id.get_mut(&media_id) else {
+                continue;
+            };
+            if meta.source_meta.is_some() {
+                continue;
+            }
+            let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let has_value = parsed
+                .as_object()
+                .map(|m| m.values().any(|v| !v.is_null()))
+                .unwrap_or(false);
+            if has_value {
+                meta.source_meta = Some(parsed);
+            }
+        }
+    }
+    for it in items {
+        if let Some(meta) = by_id.remove(&it.id) {
+            let empty = meta.camera_make.is_none()
+                && meta.camera_model.is_none()
+                && meta.software.is_none()
+                && meta.exif_offset_min.is_none()
+                && meta.gps_lat.is_none()
+                && meta.gps_lon.is_none()
+                && meta.source_meta.is_none();
+            if !empty {
+                it.metadata = Some(meta);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn dup_members(state: State<'_, AppState>, group: i64) -> Result<Vec<MediaItem>, String> {
     group_members(&state, group, "dup_group")
@@ -1108,6 +1219,7 @@ pub(crate) fn map_media_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaIte
         device_id: None,
         carrier_count: 0,
         tags: Vec::new(),
+        metadata: None,
     })
 }
 
@@ -2147,6 +2259,7 @@ mod guard_tests {
                 source_id: None,
                 device_id: None,
                 project_id: None,
+                favorite_only: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2173,6 +2286,7 @@ mod guard_tests {
                 source_id: None,
                 device_id: None,
                 project_id: None,
+                favorite_only: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2212,6 +2326,7 @@ mod guard_tests {
                 source_id: None,
                 device_id: None,
                 project_id: None,
+                favorite_only: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2237,6 +2352,7 @@ mod guard_tests {
                 source_id: None,
                 device_id: None,
                 project_id: None,
+                favorite_only: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2303,6 +2419,7 @@ mod guard_tests {
                 source_id: None,
                 device_id: None,
                 project_id: None,
+                favorite_only: None,
                 collapse_duplicates: Some(true),
                 offset: None,
                 limit: Some(50),
@@ -2369,6 +2486,7 @@ mod guard_tests {
             source_id: source,
             device_id: None,
             project_id: None,
+            favorite_only: None,
             collapse_duplicates: None,
             offset: None,
             limit: Some(50),
@@ -2439,4 +2557,97 @@ mod guard_tests {
         assert_eq!(media_devs, ids.len() as i64);
         assert!(set_source_device_conn(&mut conn, 999, device).is_err());
     }
+    #[test]
+    fn list_media_attaches_metadata_and_filters_photos_favorites() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert!(ids.len() >= 2);
+        conn.execute(
+            "UPDATE media SET camera_make = 'Apple', camera_model = 'iPhone 15', software = '17.1',
+                    exif_offset_min = 480, gps_lat = 31.2, gps_lon = 121.5
+             WHERE id = ?1",
+            [ids[0]],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (10, 'photos', '照片图库', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (11, 'folder', '本地', 0)",
+            [],
+        )
+        .unwrap();
+        let asset = crate::asset::upsert_asset(&conn, "photo-meta", "image", "").unwrap();
+        for (media, source, locator, meta) in [
+            (
+                ids[0],
+                10,
+                "uuid-1",
+                r#"{"favorite":true,"albums":["家庭"],"keywords":["宝宝"],"title":"周岁"}"#,
+            ),
+            (ids[1], 11, "/tmp/b.jpg", "{}"),
+        ] {
+            crate::asset::upsert_carrier(
+                &conn,
+                &crate::asset::CarrierInput {
+                    asset_id: asset,
+                    source_id: Some(source),
+                    media_id: media,
+                    locator,
+                    locator_kind: if source == 10 { "photos_uuid" } else { "path" },
+                    cached_path: "/tmp/a.jpg",
+                    size_bytes: 10,
+                    mtime: Some(1),
+                    etag: None,
+                    availability: "local",
+                    device_id: Some(1),
+                    batch_id: None,
+                    meta_json: meta,
+                },
+            )
+            .unwrap();
+        }
+
+        let base = |favorite_only: Option<bool>| ListQuery {
+            decision: None,
+            sort: Some("added".into()),
+            dir: Some("asc".into()),
+            dup_only: None,
+            tag_id: None,
+            album_id: None,
+            person_id: None,
+            source_id: None,
+            device_id: None,
+            project_id: None,
+            favorite_only,
+            collapse_duplicates: None,
+            offset: None,
+            limit: Some(50),
+        };
+        let all = list_media_conn(&conn, &base(None)).unwrap();
+        let first = all.items.iter().find(|m| m.id == ids[0]).unwrap();
+        let meta = first.metadata.as_ref().expect("应回填元数据");
+        assert_eq!(meta.camera_make.as_deref(), Some("Apple"));
+        assert_eq!(meta.camera_model.as_deref(), Some("iPhone 15"));
+        assert_eq!(meta.software.as_deref(), Some("17.1"));
+        assert_eq!(meta.exif_offset_min, Some(480));
+        assert_eq!(meta.gps_lat, Some(31.2));
+        assert_eq!(meta.gps_lon, Some(121.5));
+        let src = meta.source_meta.as_ref().unwrap();
+        assert_eq!(src["favorite"], true);
+        assert_eq!(src["title"], "周岁");
+        let second = all.items.iter().find(|m| m.id == ids[1]).unwrap();
+        assert!(second.metadata.is_none(), "空 meta 与无 EXIF 不应生成空元数据");
+
+        let fav = list_media_conn(&conn, &base(Some(true))).unwrap();
+        assert_eq!(fav.total, 1);
+        assert_eq!(fav.items[0].id, ids[0]);
+    }
+
 }

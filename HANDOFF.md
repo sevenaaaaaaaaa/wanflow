@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 4 批：照片元数据详情 + 图库收藏筛选
+
+**做到哪**：
+- `commands.rs`：
+  - 新增 `MediaMetadata`（camera_make / camera_model / software / exif_offset_min / gps_lat / gps_lon / source_meta）；`MediaItem.metadata` 默认空，通过独立查询 `attach_media_metadata` 回填，不动 `MEDIA_COLS` 列序。
+  - `source_meta` 取该 media 的副本中优先 Photos 来源的 `carriers.meta_json`（非空字段才算有值）；空对象/无 EXIF 不生成空 metadata。
+  - `ListQuery.favorite_only` + `push_favorite_filter`：`EXISTS carriers ... json_extract(meta_json,'$.favorite') = 1`；智能项目 `ProjectQuery.favorite_only` 同步保存并在计数/浏览时生效。
+  - 新增单测 `list_media_attaches_metadata_and_filters_photos_favorites`（EXIF 字段、source_meta、空 meta 处理、收藏筛选）。
+- 前端：
+  - `src/api.ts`：`SourceMeta` / `MediaMetadata`、`MediaItem.metadata`、`ProjectQuery.favoriteOnly`、`listMedia(favoriteOnly)`。
+  - `Lightbox.vue`：底栏新增「详情」按钮，打开右上角元数据面板（相机/软件/EXIF 时区/GPS；Photos 收藏/标题/描述/人物/关键词/相簿/地点/图库日期/UUID）；与副本面板互斥，切换照片自动关闭；无元数据时给出说明；新增 `info` 线框图标。
+  - `App.vue`：网格顶栏「仅图库收藏」复选框、命令面板切换、Dock 清除 chip；`refresh` 传 `favoriteOnly`；`resetFilters` 复位；当前筛选摘要/智能项目包含图库收藏。
+  - `styles.css`：新增 `.lb-details` 元数据行/标签样式，全 token 色，无硬编码颜色。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**119 passed / 0 failed / 2 ignored**。
+- 本次改动 `.vue` 硬编码颜色检查：`✓ 本次改动无硬编码颜色`。
+- 未做真机 UI 点测。
+
+**回滚**：`git revert <本次提交 sha>`（无 schema 改动；旧版本忽略新增响应字段即可）。
+
+**为什么停**：Photos/EXIF 元数据展示与收藏筛选闭环、单测完成；下一步可真机验收并推进 WebDAV/NAS 远端引用式或时间证据诊断。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 3 批：按设备时钟偏移校时
 
 **做到哪**：

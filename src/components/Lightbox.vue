@@ -18,6 +18,7 @@ defineEmits<{
 const src = computed(() => (props.item.kind === "video" ? assetUrl(props.item.path) : previewUrl(props.item)));
 
 const copiesOpen = ref(false);
+const detailsOpen = ref(false);
 const carriers = ref<CarrierItem[]>([]);
 const carriersLoading = ref(false);
 const carriersError = ref("");
@@ -47,11 +48,62 @@ watch(
   () => props.item.id,
   () => {
     copiesOpen.value = false;
+    detailsOpen.value = false;
     carriers.value = [];
     carriersError.value = "";
     carriersLoading.value = false;
   },
 );
+
+const meta = computed(() => props.item.metadata ?? null);
+const sourceMeta = computed(() => meta.value?.sourceMeta ?? null);
+const exifOffsetText = computed(() => {
+  const m = meta.value?.exifOffsetMin;
+  if (m === null || m === undefined) return "";
+  const sign = m >= 0 ? "+" : "-";
+  const abs = Math.abs(m);
+  const h = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${sign}${h}:${mm}`;
+});
+const gpsText = computed(() => {
+  const lat = meta.value?.gpsLat;
+  const lon = meta.value?.gpsLon;
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return "";
+  return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+});
+function metaList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((x) => {
+      if (typeof x === "string") return x;
+      if (x && typeof x === "object" && "name" in x) {
+        const n = (x as { name?: unknown }).name;
+        return typeof n === "string" ? n : "";
+      }
+      return "";
+    })
+    .filter(Boolean);
+}
+function metaLocation(v: unknown): string {
+  if (Array.isArray(v) && v.length === 2) {
+    const lat = Number(v[0]);
+    const lon = Number(v[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  }
+  if (v && typeof v === "object") {
+    const o = v as { latitude?: unknown; longitude?: unknown };
+    const lat = Number(o.latitude);
+    const lon = Number(o.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  }
+  return "";
+}
+
+function toggleDetails() {
+  detailsOpen.value = !detailsOpen.value;
+  if (detailsOpen.value) copiesOpen.value = false;
+}
 
 async function toggleCopies() {
   if (copiesOpen.value) {
@@ -59,6 +111,7 @@ async function toggleCopies() {
     return;
   }
   copiesOpen.value = true;
+  detailsOpen.value = false;
   if (props.item.assetId === null) {
     carriers.value = [];
     return;
@@ -83,6 +136,80 @@ async function toggleCopies() {
       <img v-else :src="src" @click="$emit('next')" title="点击下一张" draggable="false" />
       <button class="lb-nav next" @click="$emit('next')" :disabled="pos >= count" title="下一张 →">›</button>
     </div>
+
+    <aside v-if="detailsOpen" class="lb-copies lb-details" aria-label="照片元数据">
+      <header>
+        <b>照片详情</b>
+        <span class="spacer"></span>
+        <button class="ghost icon-only" title="关闭详情" aria-label="关闭详情" @click="detailsOpen = false">
+          <Icon name="x" :size="13" />
+        </button>
+      </header>
+      <dl v-if="meta" class="meta-list">
+        <div v-if="meta.cameraMake || meta.cameraModel" class="meta-row">
+          <dt>相机</dt>
+          <dd>{{ [meta.cameraMake, meta.cameraModel].filter(Boolean).join(" ") }}</dd>
+        </div>
+        <div v-if="meta.software" class="meta-row">
+          <dt>软件</dt>
+          <dd>{{ meta.software }}</dd>
+        </div>
+        <div v-if="exifOffsetText" class="meta-row">
+          <dt>EXIF 时区</dt>
+          <dd>UTC{{ exifOffsetText }}</dd>
+        </div>
+        <div v-if="gpsText" class="meta-row">
+          <dt>GPS</dt>
+          <dd>{{ gpsText }}</dd>
+        </div>
+        <template v-if="sourceMeta">
+          <div v-if="sourceMeta.favorite === true" class="meta-row">
+            <dt>照片图库</dt>
+            <dd>已收藏</dd>
+          </div>
+          <div v-if="sourceMeta.title" class="meta-row">
+            <dt>标题</dt>
+            <dd>{{ sourceMeta.title }}</dd>
+          </div>
+          <div v-if="sourceMeta.description" class="meta-row">
+            <dt>描述</dt>
+            <dd class="meta-wrap">{{ sourceMeta.description }}</dd>
+          </div>
+          <div v-if="metaList(sourceMeta.persons).length" class="meta-row">
+            <dt>人物</dt>
+            <dd class="meta-chips">
+              <span v-for="p in metaList(sourceMeta.persons)" :key="p" class="chip">{{ p }}</span>
+            </dd>
+          </div>
+          <div v-if="metaList(sourceMeta.keywords).length" class="meta-row">
+            <dt>关键词</dt>
+            <dd class="meta-chips">
+              <span v-for="k in metaList(sourceMeta.keywords)" :key="k" class="chip">{{ k }}</span>
+            </dd>
+          </div>
+          <div v-if="metaList(sourceMeta.albums).length" class="meta-row">
+            <dt>相簿</dt>
+            <dd class="meta-chips">
+              <span v-for="a in metaList(sourceMeta.albums)" :key="a" class="chip">{{ a }}</span>
+            </dd>
+          </div>
+          <div v-if="metaLocation(sourceMeta.location)" class="meta-row">
+            <dt>地点</dt>
+            <dd>{{ metaLocation(sourceMeta.location) }}</dd>
+          </div>
+          <div v-if="sourceMeta.date" class="meta-row">
+            <dt>图库日期</dt>
+            <dd>{{ sourceMeta.date }}</dd>
+          </div>
+          <div v-if="sourceMeta.uuid" class="meta-row">
+            <dt>UUID</dt>
+            <dd class="meta-mono">{{ sourceMeta.uuid }}</dd>
+          </div>
+        </template>
+      </dl>
+      <p v-if="!meta" class="hint lb-copies-tip">这张照片没有可用的 EXIF 或来源系统元数据。</p>
+      <p v-else-if="!sourceMeta" class="hint lb-copies-tip">没有照片图库等来源系统元数据。</p>
+    </aside>
 
     <aside v-if="copiesOpen" class="lb-copies" aria-label="同一素材的副本">
       <header>
@@ -129,6 +256,14 @@ async function toggleCopies() {
           title="查看同一张照片的副本与来源"
           @click="toggleCopies"
         >同一张有 {{ item.carrierCount }} 个副本</button>
+        <button
+          type="button"
+          class="chip lb-copies-btn"
+          :class="{ accent: detailsOpen }"
+          :aria-expanded="detailsOpen"
+          title="查看相机、GPS 与照片图库元数据"
+          @click="toggleDetails"
+        ><Icon name="info" :size="11" /> 详情</button>
       </span>
 
       <span class="starpick" aria-label="星级">
