@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, fmtTime, type SourceItem } from "../api";
+import { api, fmtTime, type DeviceItem, type FamilyMember, type SourceItem } from "../api";
 import { errText } from "../errors";
 import { askConfirm } from "../confirm";
 import Icon from "./Icon.vue";
@@ -9,10 +9,13 @@ import Icon from "./Icon.vue";
 const props = withDefaults(defineProps<{ initialTab?: "folder" | "photos" | "webdav" | "qq" | "manage" }>(), {
   initialTab: "folder",
 });
-const emit = defineEmits<{ close: []; started: [] }>();
+const emit = defineEmits<{ close: []; started: []; browseSource: [source: { id: number; label: string }]; browseDevice: [device: { id: number; name: string }] }>();
 
 const tab = ref(props.initialTab);
 const sources = ref<SourceItem[]>([]);
+const devices = ref<DeviceItem[]>([]);
+const members = ref<FamilyMember[]>([]);
+const newDeviceName = ref("");
 const error = ref("");
 const busy = ref(false);
 
@@ -44,7 +47,14 @@ function capLabels(caps: string[]): string[] {
 async function refreshSources() {
   sources.value = await api.listSources();
 }
-onMounted(refreshSources);
+async function refreshDevices() {
+  devices.value = await api.listDevices();
+}
+onMounted(() => {
+  void refreshSources();
+  void refreshDevices();
+  api.familyMembers().then((v) => (members.value = v)).catch(() => {});
+});
 
 function fail(e: unknown) {
   error.value = errText(e);
@@ -107,6 +117,67 @@ async function importDav() {
   } catch (e) {
     fail(e);
   }
+}
+
+async function addDevice() {
+  error.value = "";
+  const name = newDeviceName.value.trim();
+  if (!name) {
+    error.value = "先填设备名";
+    return;
+  }
+  try {
+    busy.value = true;
+    await api.createDevice(name, null);
+    newDeviceName.value = "";
+    await refreshDevices();
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  busy.value = false;
+}
+
+async function renameDevice(d: DeviceItem, raw: string) {
+  const name = raw.trim();
+  if (!name || name === d.name) return;
+  error.value = "";
+  try {
+    busy.value = true;
+    await api.setDeviceName(d.id, name);
+    await Promise.all([refreshDevices(), refreshSources()]);
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  busy.value = false;
+}
+
+async function assignOwner(d: DeviceItem, raw: string) {
+  error.value = "";
+  try {
+    busy.value = true;
+    await api.setDeviceOwner(d.id, raw ? Number(raw) : null);
+    await refreshDevices();
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  busy.value = false;
+}
+
+async function changeSourceDevice(s: SourceItem, raw: string) {
+  if (!raw) return;
+  error.value = "";
+  try {
+    busy.value = true;
+    await api.setSourceDevice(s.id, Number(raw));
+    await Promise.all([refreshSources(), refreshDevices()]);
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  busy.value = false;
 }
 
 async function rescan(id: number) {
@@ -207,16 +278,67 @@ defineExpose({ refreshSources, fail });
         </div>
 
         <div v-else class="import-pane">
+          <div class="manage-block">
+            <div class="manage-head">
+              <b>设备</b>
+              <span class="hint">给设备起名、归属家人；切换来源设备会同步更新已有照片</span>
+            </div>
+            <div v-for="d in devices" :key="d.id" class="device-row">
+              <input
+                class="device-name"
+                :value="d.name"
+                aria-label="设备名"
+                @change="renameDevice(d, ($event.target as HTMLInputElement).value)"
+              />
+              <select
+                :value="d.ownerPersonId ?? ''"
+                :aria-label="`设备 ${d.name} 的所属家人`"
+                @change="assignOwner(d, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">未指定家人</option>
+                <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}</option>
+              </select>
+              <span class="hint" v-if="d.platform">{{ d.platform }}</span>
+              <button
+                style="padding: var(--sp-4) var(--sp-10)"
+                title="在网格里只看这台设备的照片"
+                @click="emit('browseDevice', { id: d.id, name: d.name })"
+              >看照片</button>
+            </div>
+            <div class="device-add">
+              <input
+                v-model="newDeviceName"
+                placeholder="添加设备：爸爸的 iPhone / 家里的 NAS"
+                @keyup.enter="addDevice"
+              />
+              <button :disabled="busy || !newDeviceName.trim()" @click="addDevice">添加设备</button>
+            </div>
+          </div>
+
+          <div class="manage-head">
+            <b>来源</b>
+            <span class="hint">导入过的文件夹 / 图库 / 网盘</span>
+          </div>
           <p v-if="sources.length === 0" class="hint">还没有导入过任何来源</p>
           <div v-for="s in sources" :key="s.id" class="source-row">
             <span>{{ KIND_LABEL[s.kind] ?? s.kind }}</span>
             <b :title="s.rootPath ?? s.url ?? ''">{{ s.label }}</b>
             <span class="hint">{{ s.mediaCount }} 张</span>
-            <span class="hint" v-if="s.deviceName">{{ s.deviceName }}</span>
+            <select
+              class="source-device"
+              :value="s.deviceId ?? ''"
+              :aria-label="`来源 ${s.label} 的设备归属`"
+              title="更改来源归属设备（会同步更新该来源下已有照片的设备标记）"
+              @change="changeSourceDevice(s, ($event.target as HTMLSelectElement).value)"
+            >
+              <option v-if="s.deviceId === null" value="">未指定设备</option>
+              <option v-for="d in devices" :key="d.id" :value="d.id">{{ d.name }}</option>
+            </select>
             <span v-for="cap in capLabels(s.capabilities)" :key="cap" class="cap-chip">{{ cap }}</span>
             <span v-if="s.duplicateOf !== null" class="dup-warning" :title="`与来源 #${s.duplicateOf} 路径相同，可解除其中一个`">旧重复来源</span>
             <span class="hint">{{ s.lastScanned ? "上次同步 " + fmtTime(s.lastScanned) : "未同步" }}</span>
             <span class="spacer"></span>
+            <button style="padding: var(--sp-4) var(--sp-10)" title="在网格里只看这个来源的照片" @click="emit('browseSource', { id: s.id, label: s.label })">看照片</button>
             <button style="padding: var(--sp-4) var(--sp-10)" :disabled="busy" @click="rescan(s.id)">重新同步</button>
             <button class="danger" style="padding: var(--sp-4) var(--sp-10)" title="文件与决策保留，仅解除关联" @click="unlink(s.id)">解除</button>
           </div>
@@ -232,6 +354,29 @@ defineExpose({ refreshSources, fail });
 .import-tabs button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .import-desc { color: var(--text-3); line-height: 1.8; margin-bottom: var(--sp-14); font-size: 13px; }
 .import-error { color: var(--danger-ink); margin-bottom: var(--sp-12); }
+.manage-block { margin-bottom: var(--sp-12); }
+.manage-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  margin: var(--sp-6) 0 var(--sp-8);
+  font-size: var(--fs-2);
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-6) 0;
+  border-bottom: 0.5px solid var(--border-1);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.device-name { flex: 0 1 180px; min-width: 120px; }
+.device-add { display: flex; gap: var(--sp-8); margin: var(--sp-10) 0 var(--sp-16); }
+.device-add input { flex: 1; min-width: 0; }
+.source-device { max-width: 160px; font-size: var(--fs-2); }
 .source-row {
   display: flex;
   align-items: center;

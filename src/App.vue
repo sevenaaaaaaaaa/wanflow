@@ -41,6 +41,9 @@ const tags = ref<TagItem[]>([]);
 const tagFilter = ref<TagItem | null>(null);
 const albums = ref<AlbumItem[]>([]);
 const albumFilter = ref<AlbumItem | null>(null);
+const personFilter = ref<{ id: number; name: string } | null>(null);
+const sourceFilter = ref<{ id: number; label: string } | null>(null);
+const deviceFilter = ref<{ id: number; name: string } | null>(null);
 const loading = ref(false);
 
 // —— 选择与灯箱 ——
@@ -147,6 +150,9 @@ async function refresh() {
       collapseDuplicates: collapseDuplicates.value || undefined,
       tagId: tagFilter.value?.id,
       albumId: albumFilter.value?.id,
+      personId: personFilter.value?.id,
+      sourceId: sourceFilter.value?.id,
+      deviceId: deviceFilter.value?.id,
       limit: 500,
     });
     items.value = r.items;
@@ -269,6 +275,9 @@ function resetFilters() {
   filter.value = "all";
   tagFilter.value = null;
   albumFilter.value = null;
+  personFilter.value = null;
+  sourceFilter.value = null;
+  deviceFilter.value = null;
   dupOnly.value = false;
   selection.value = new Set();
   refresh();
@@ -285,6 +294,42 @@ function setAlbumFilter(a: AlbumItem | null) {
   selection.value = new Set();
   if (a && view.value !== "grid") setView("grid");
   refresh();
+}
+
+function setPersonFilter(p: { id: number; name: string } | null) {
+  personFilter.value = p;
+  selection.value = new Set();
+  if (p && view.value !== "grid") setView("grid");
+  refresh();
+}
+
+function browsePerson(p: { id: number; name: string }) {
+  showFamily.value = false;
+  setPersonFilter(p);
+}
+
+function setSourceFilter(src: { id: number; label: string } | null) {
+  sourceFilter.value = src;
+  selection.value = new Set();
+  if (src && view.value !== "grid") setView("grid");
+  refresh();
+}
+
+function browseSource(src: { id: number; label: string }) {
+  showImport.value = false;
+  setSourceFilter(src);
+}
+
+function setDeviceFilter(dev: { id: number; name: string } | null) {
+  deviceFilter.value = dev;
+  selection.value = new Set();
+  if (dev && view.value !== "grid") setView("grid");
+  refresh();
+}
+
+function browseDevice(dev: { id: number; name: string }) {
+  showImport.value = false;
+  setDeviceFilter(dev);
 }
 
 function browseAlbumInGrid(a: AlbumItem) {
@@ -835,10 +880,64 @@ function topbarLeave() {
     <!-- 网格视图常驻筛选条（精选集 + 标签） -->
     <div
       class="subbar"
-      v-if="hasLibrary && view === 'grid' && (activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+      v-if="hasLibrary && view === 'grid' && (personFilter || sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
       role="region"
-      aria-label="精选集与标签筛选"
+      aria-label="人物、来源、设备、精选集与标签筛选"
     >
+      <template v-if="personFilter">
+        <span class="subbar-label"><Icon name="users" :size="12" /> 家人</span>
+        <button
+          type="button"
+          class="subchip on"
+          :aria-label="`清除家人筛选${personFilter.name}`"
+          @click="setPersonFilter(null)"
+        >
+          <span>{{ personFilter.name }}</span><em>清除</em>
+        </button>
+      </template>
+
+      <span
+        v-if="personFilter && (sourceFilter || deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
+      <template v-if="sourceFilter">
+        <span class="subbar-label"><Icon name="folder" :size="12" /> 来源</span>
+        <button
+          type="button"
+          class="subchip on"
+          :aria-label="`清除来源筛选${sourceFilter.label}`"
+          @click="setSourceFilter(null)"
+        >
+          <span>{{ sourceFilter.label }}</span><em>清除</em>
+        </button>
+      </template>
+
+      <span
+        v-if="sourceFilter && (deviceFilter || activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
+      <template v-if="deviceFilter">
+        <span class="subbar-label"><Icon name="camera" :size="12" /> 设备</span>
+        <button
+          type="button"
+          class="subchip on"
+          :aria-label="`清除设备筛选${deviceFilter.name}`"
+          @click="setDeviceFilter(null)"
+        >
+          <span>{{ deviceFilter.name }}</span><em>清除</em>
+        </button>
+      </template>
+
+      <span
+        v-if="deviceFilter && (activeAlbums.length > 0 || albumFilter || activeTags.length > 0 || tagFilter)"
+        class="subbar-sep"
+        aria-hidden="true"
+      ></span>
+
       <template v-if="activeAlbums.length > 0 || albumFilter">
         <span class="subbar-label"><Icon name="layers" :size="12" /> 精选集</span>
         <button
@@ -1050,6 +1149,7 @@ function topbarLeave() {
       v-if="showFamily"
       @close="showFamily = false"
       @refresh="refresh"
+      @browse-person="browsePerson"
     />
 
     <!-- 导入中心 -->
@@ -1058,6 +1158,8 @@ function topbarLeave() {
       :initial-tab="importTab"
       @close="showImport = false"
       @started="() => { showImport = false; pollScan(); }"
+      @browse-source="browseSource"
+      @browse-device="browseDevice"
     />
 
     <!-- 智能初筛 -->

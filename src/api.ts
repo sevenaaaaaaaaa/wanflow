@@ -315,6 +315,7 @@ export interface DeviceItem {
   id: number;
   name: string;
   ownerPersonId: number | null;
+  ownerName: string | null;
   platform: string | null;
   timezone: string | null;
   clockOffsetSec: number;
@@ -462,7 +463,13 @@ export const api = {
   unlinkSource: (id: number) => invoke<void>("unlink_source", { id }),
   listSources: () => invoke<SourceItem[]>("list_sources"),
   listDevices: () => invoke<DeviceItem[]>("list_devices"),
+  createDevice: (name: string, ownerPersonId?: number | null) =>
+    invoke<number>("create_device", { name, ownerPersonId: ownerPersonId ?? null }),
   setDeviceName: (id: number, name: string) => invoke<void>("set_device_name", { id, name }),
+  setDeviceOwner: (id: number, ownerPersonId: number | null) =>
+    invoke<void>("set_device_owner", { id, ownerPersonId }),
+  setSourceDevice: (sourceId: number, deviceId: number) =>
+    invoke<void>("set_source_device", { sourceId, deviceId }),
   getScanStatus: () => invoke<ScanStatus>("get_scan_status"),
   /** 请求停止导入/分析；真正的停止发生在下一块边界 */
   cancelTask: (kind: "scan" | "analyze") => invoke<boolean>("cancel_task", { kind }),
@@ -473,6 +480,9 @@ export const api = {
     dupOnly?: boolean;
     tagId?: number;
     albumId?: number;
+    personId?: number;
+    sourceId?: number;
+    deviceId?: number;
     collapseDuplicates?: boolean;
     offset?: number;
     limit?: number;

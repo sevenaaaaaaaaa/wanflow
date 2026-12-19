@@ -407,6 +407,7 @@ pub struct DeviceItem {
     pub id: i64,
     pub name: String,
     pub owner_person_id: Option<i64>,
+    pub owner_name: Option<String>,
     pub platform: Option<String>,
     pub timezone: Option<String>,
     pub clock_offset_sec: i64,
@@ -419,9 +420,10 @@ pub fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceItem>, Strin
     let conn = lock(&state.db);
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, owner_person_id, platform, timezone,
-                    clock_offset_sec, created_at, last_seen_at
-             FROM devices ORDER BY id",
+            "SELECT d.id, d.name, d.owner_person_id, p.name, d.platform, d.timezone,
+                    d.clock_offset_sec, d.created_at, d.last_seen_at
+             FROM devices d LEFT JOIN persons p ON p.id = d.owner_person_id
+             ORDER BY d.id",
         )
         .map_err(|e| e.to_string())?;
     let items = stmt
@@ -430,17 +432,86 @@ pub fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceItem>, Strin
                 id: r.get(0)?,
                 name: r.get(1)?,
                 owner_person_id: r.get(2)?,
-                platform: r.get(3)?,
-                timezone: r.get(4)?,
-                clock_offset_sec: r.get(5)?,
-                created_at: r.get(6)?,
-                last_seen_at: r.get(7)?,
+                owner_name: r.get(3)?,
+                platform: r.get(4)?,
+                timezone: r.get(5)?,
+                clock_offset_sec: r.get(6)?,
+                created_at: r.get(7)?,
+                last_seen_at: r.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
     Ok(items)
+}
+
+fn validate_owner(conn: &Connection, owner: Option<i64>) -> Result<(), String> {
+    if let Some(pid) = owner {
+        let exists: i64 = conn
+            .query_row("SELECT COUNT(*) FROM persons WHERE id = ?1", [pid], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if exists == 0 {
+            return Err("家人不存在".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn create_device_conn(
+    conn: &Connection,
+    name: &str,
+    owner_person_id: Option<i64>,
+) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("设备名不能为空".into());
+    }
+    validate_owner(conn, owner_person_id)?;
+    conn.execute(
+        "INSERT INTO devices(name, owner_person_id, created_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![name, owner_person_id, db::now_secs()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[tauri::command]
+pub fn create_device(
+    state: State<'_, AppState>,
+    name: String,
+    owner_person_id: Option<i64>,
+) -> Result<i64, String> {
+    let conn = lock(&state.db);
+    create_device_conn(&conn, &name, owner_person_id)
+}
+
+pub(crate) fn set_device_owner_conn(
+    conn: &Connection,
+    id: i64,
+    owner_person_id: Option<i64>,
+) -> Result<(), String> {
+    validate_owner(conn, owner_person_id)?;
+    let changed = conn
+        .execute(
+            "UPDATE devices SET owner_person_id = ?1 WHERE id = ?2",
+            rusqlite::params![owner_person_id, id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("设备不存在".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_device_owner(
+    state: State<'_, AppState>,
+    id: i64,
+    owner_person_id: Option<i64>,
+) -> Result<(), String> {
+    let conn = lock(&state.db);
+    set_device_owner_conn(&conn, id, owner_person_id)
 }
 
 #[tauri::command]
@@ -457,6 +528,54 @@ pub fn set_device_name(state: State<'_, AppState>, id: i64, name: String) -> Res
         return Err("设备不存在".into());
     }
     Ok(())
+}
+
+/// 把来源归属到某台设备：同时更新该来源下已有照片与副本的设备标记。
+pub(crate) fn set_source_device_conn(
+    conn: &mut Connection,
+    source_id: i64,
+    device_id: i64,
+) -> Result<(), String> {
+    let src_exists: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sources WHERE id = ?1", [source_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if src_exists == 0 {
+        return Err("来源不存在".into());
+    }
+    let dev_exists: i64 = conn
+        .query_row("SELECT COUNT(*) FROM devices WHERE id = ?1", [device_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if dev_exists == 0 {
+        return Err("设备不存在".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE sources SET device_id = ?1 WHERE id = ?2",
+        rusqlite::params![device_id, source_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE carriers SET device_id = ?1 WHERE source_id = ?2",
+        rusqlite::params![device_id, source_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE media SET device_id = ?1 WHERE source_id = ?2",
+        rusqlite::params![device_id, source_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_source_device(
+    state: State<'_, AppState>,
+    source_id: i64,
+    device_id: i64,
+) -> Result<(), String> {
+    let mut conn = lock(&state.db);
+    set_source_device_conn(&mut conn, source_id, device_id)
 }
 
 // —— 导入流程辅助 ——
@@ -550,6 +669,12 @@ pub struct ListQuery {
     pub tag_id: Option<i64>,
     /// 只看某本精选集里的照片（v0.3 按相册视图浏览）
     pub album_id: Option<i64>,
+    /// 只看某位家人出现的照片（faces.person_id）
+    pub person_id: Option<i64>,
+    /// 只看某个来源的照片（统一素材池 carriers.source_id，回退 media.source_id）
+    pub source_id: Option<i64>,
+    /// 只看某台设备导入的照片（media.device_id 或 carriers.device_id）
+    pub device_id: Option<i64>,
     /// 折叠同一素材的多个副本：每个 asset 只返回一条（默认关闭，行为不变）
     #[serde(default)]
     pub collapse_duplicates: Option<bool>,
@@ -629,6 +754,21 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
     if let Some(album) = query.album_id {
         where_clauses.push(format!(
             "EXISTS (SELECT 1 FROM album_members am WHERE am.media_id = m.id AND am.album_id = {album})"
+        ));
+    }
+    if let Some(person) = query.person_id {
+        where_clauses.push(format!(
+            "EXISTS (SELECT 1 FROM faces f WHERE f.media_id = m.id AND f.person_id = {person})"
+        ));
+    }
+    if let Some(source) = query.source_id {
+        where_clauses.push(format!(
+            "(m.source_id = {source} OR EXISTS (SELECT 1 FROM carriers c WHERE c.media_id = m.id AND c.source_id = {source}))"
+        ));
+    }
+    if let Some(device) = query.device_id {
+        where_clauses.push(format!(
+            "(m.device_id = {device} OR EXISTS (SELECT 1 FROM carriers c WHERE c.media_id = m.id AND c.device_id = {device}))"
         ));
     }
     let where_sql = where_clauses.join(" AND ");
@@ -1975,6 +2115,9 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: None,
+                person_id: None,
+                source_id: None,
+                device_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -1997,6 +2140,9 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: None,
+                person_id: None,
+                source_id: None,
+                device_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2032,6 +2178,9 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: Some(album_id),
+                person_id: None,
+                source_id: None,
+                device_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2053,6 +2202,9 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: Some(album_id),
+                person_id: None,
+                source_id: None,
+                device_id: None,
                 collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
@@ -2115,6 +2267,9 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: None,
+                person_id: None,
+                source_id: None,
+                device_id: None,
                 collapse_duplicates: Some(true),
                 offset: None,
                 limit: Some(50),
@@ -2134,5 +2289,120 @@ mod guard_tests {
         assert_eq!(carriers[0].source_label.as_deref(), Some("本机照片"));
         assert_eq!(carriers[1].source_label.as_deref(), Some("网盘"));
         assert_eq!(carriers[1].locator, "dav/a.jpg");
+    }
+
+    #[test]
+    fn list_media_filters_by_person_and_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (1, 'folder', '本机', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (2, 'webdav', '网盘', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE media SET source_id = 1 WHERE id IN (?1, ?2)", rusqlite::params![ids[0], ids[1]])
+            .unwrap();
+        conn.execute("UPDATE media SET source_id = 2 WHERE id = ?1", [ids[2]])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO persons(id, name, is_family, created_at) VALUES (1, '糖糖', 1, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO faces(media_id, person_id, x, y, w, h, score, emb, emb_model)
+             VALUES (?1, 1, 0, 0, 1, 1, 0.9, X'00', 'test')",
+            [ids[1]],
+        )
+        .unwrap();
+
+        let query = |person: Option<i64>, source: Option<i64>| ListQuery {
+            decision: None,
+            sort: Some("added".into()),
+            dir: Some("asc".into()),
+            dup_only: None,
+            tag_id: None,
+            album_id: None,
+            person_id: person,
+            source_id: source,
+            device_id: None,
+            collapse_duplicates: None,
+            offset: None,
+            limit: Some(50),
+        };
+
+        let by_person = list_media_conn(&conn, &query(Some(1), None)).unwrap();
+        assert_eq!(by_person.total, 1);
+        assert_eq!(by_person.items[0].id, ids[1]);
+
+        let by_source = list_media_conn(&conn, &query(None, Some(1))).unwrap();
+        assert_eq!(by_source.total, 2);
+        assert!(by_source.items.iter().all(|m| m.id != ids[2]));
+
+        let combined = list_media_conn(&conn, &query(Some(1), Some(2))).unwrap();
+        assert_eq!(combined.total, 0);
+
+        conn.execute(
+            "INSERT INTO devices(id, name, created_at) VALUES (2, '爸爸的手机', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE media SET device_id = 2 WHERE id = ?1", [ids[2]]).unwrap();
+        let mut q = query(None, None);
+        q.device_id = Some(2);
+        let by_device = list_media_conn(&conn, &q).unwrap();
+        assert_eq!(by_device.total, 1);
+        assert_eq!(by_device.items[0].id, ids[2]);
+    }
+
+    #[test]
+    fn device_management_links_source_and_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (1, 'folder', '照片', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE media SET source_id = 1", []).unwrap();
+        conn.execute(
+            "INSERT INTO persons(id, name, is_family, created_at) VALUES (1, '爸爸', 1, 0)",
+            [],
+        )
+        .unwrap();
+
+        let device = create_device_conn(&conn, " 爸爸的 iPhone ", Some(1)).unwrap();
+        assert!(create_device_conn(&conn, "   ", None).is_err());
+        assert!(create_device_conn(&conn, "坏归属", Some(999)).is_err());
+        set_device_owner_conn(&conn, device, None).unwrap();
+        let owner_after: Option<i64> = conn
+            .query_row("SELECT owner_person_id FROM devices WHERE id = ?1", [device], |r| r.get(0))
+            .unwrap();
+        assert_eq!(owner_after, None);
+        set_device_owner_conn(&conn, device, Some(1)).unwrap();
+
+        set_source_device_conn(&mut conn, 1, device).unwrap();
+        let src_dev: Option<i64> = conn
+            .query_row("SELECT device_id FROM sources WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(src_dev, Some(device));
+        let media_devs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM media WHERE device_id = ?1", [device], |r| r.get(0))
+            .unwrap();
+        assert_eq!(media_devs, ids.len() as i64);
+        assert!(set_source_device_conn(&mut conn, 999, device).is_err());
     }
 }

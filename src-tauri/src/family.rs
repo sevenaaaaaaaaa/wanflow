@@ -429,6 +429,9 @@ pub fn family_remove(state: State<'_, AppState>, person_id: i64) -> Result<(), S
     let conn = lock(&state.db);
     conn.execute("UPDATE faces SET person_id = NULL WHERE person_id = ?1", [person_id])
         .map_err(|e| e.to_string())?;
+    // devices.owner_person_id 引用 persons；外键开启时先解绑设备，否则删家人会失败
+    conn.execute("UPDATE devices SET owner_person_id = NULL WHERE owner_person_id = ?1", [person_id])
+        .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM persons WHERE id = ?1", [person_id])
         .map_err(|e| e.to_string())?;
     Ok(())

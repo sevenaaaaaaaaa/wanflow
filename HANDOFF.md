@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 2 步首片：人物/来源/设备筛选 + 多设备管理
+
+**做到哪**：
+- `commands.rs`：
+  - `ListQuery` 新增 `person_id` / `source_id` / `device_id`（均可选）；人物按 `faces.person_id` 匹配，来源/设备按 `m.source_id`/`m.device_id` 或 `carriers` 同源/同设备匹配；筛选在折叠分组之前生效，可与 `collapse_duplicates` 叠加。
+  - `DeviceItem` 增加 `owner_name`（`list_devices` 左联 `persons`）；新增 `create_device` / `set_device_owner` / `set_source_device` 命令（`create_device_conn`、`validate_owner`、`set_device_owner_conn`、`set_source_device_conn` 便于单测）。`set_source_device` 在事务内同步更新 `sources.device_id`、`carriers.device_id`、`media.device_id`，并校验来源与设备存在。
+  - 新增单测 `list_media_filters_by_person_and_source`、`device_management_links_source_and_media`。
+- `family.rs`：`family_remove` 删除家人前先将 `devices.owner_person_id` 置空，避免外键开启时失败。
+- `lib.rs`：注册 `create_device` / `set_device_owner` / `set_source_device`。
+- `src/api.ts`：`listMedia` 增加 `personId`/`sourceId`/`deviceId`；`DeviceItem.ownerName`；`createDevice`/`setDeviceOwner`/`setSourceDevice`。
+- 前端：
+  - `FamilyPanel.vue`：成员行和已命名聚类卡片加「看照片」，emit `browsePerson`。
+  - `ImportModal.vue`：来源行加「看照片」（`browseSource`）；管理页新增设备区块（新建、改名、归属家人下拉、按设备看照片）与来源行设备下拉改绑（`browseDevice`、`changeSourceDevice`）。
+  - `App.vue`：新增 `personFilter`/`sourceFilter`/`deviceFilter` 状态、查询参数与筛选条 chip；家人/来源/设备「看照片」统一关闭弹窗、切网格并刷新；全部走 token 色与 `Icon.vue`。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**114 passed / 0 failed / 2 ignored**。
+- 本次改动 `.vue` 硬编码颜色检查：`✓ 本次改动无硬编码颜色`。
+- 未做真机 UI 点测（留待下一轮）。
+
+**回滚**：`git revert <本次提交 sha>`（无数据库 schema 变更，回滚后旧库可直接用）。
+
+**为什么停**：第 2 步首片按计划完成并通过静态检查与单测；接下来可真机验收筛选/设备管理，再推进 Photos 完整元数据、项目容器或 WebDAV/NAS 远端引用式。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— 1B 真机冒烟 + v0.3.1 1C 资产视图最小可用
 
 **做到哪**：先 `npm run tauri dev` 在真实应用里冒烟 1B，再完成 `docs/PLAN-v0.3.1-asset-pool.md` 的 1C：

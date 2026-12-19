@@ -5,7 +5,7 @@ import { api, thumbUrl, type ClusterItem, type FamilyMember } from "../api";
 import { askConfirm } from "../confirm";
 import { errText } from "../errors";
 
-const emit = defineEmits<{ close: []; refresh: [] }>();
+const emit = defineEmits<{ close: []; refresh: []; browsePerson: [person: { id: number; name: string }] }>();
 
 const ready = ref(false);
 const busy = ref(false);
@@ -137,6 +137,7 @@ async function removeMember(personId: number) {
           <b>{{ m.name }}</b>
           <span class="hint">{{ m.photoCount }} 张照片</span>
           <span class="spacer"></span>
+          <button style="padding: var(--sp-3) var(--sp-8)" @click="emit('browsePerson', { id: m.id, name: m.name })">看照片</button>
           <button class="danger" style="padding: var(--sp-3) var(--sp-8)" @click="removeMember(m.id)">移除</button>
         </div>
       </div>
@@ -175,6 +176,11 @@ async function removeMember(personId: number) {
             <option value="">归入…</option>
             <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}</option>
           </select>
+          <button
+            v-if="c.personId !== null"
+            style="padding: var(--sp-3) var(--sp-8)"
+            @click="emit('browsePerson', { id: c.personId, name: c.personName || '这位家人' })"
+          >看照片</button>
         </div>
       </div>
       <p v-if="clusters.length === 0" class="hint">还没有人脸数据——先点上面的扫描</p>
