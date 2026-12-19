@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— 发版 v0.2.9
+
+**做到哪**：把 v0.2.8 之后的六项提交（`f1ec2ba` 工程护栏 / `3727b23` 标签 v1.1 / `aed14d5` 批量移出与按精选集浏览 / `f6dceb9` wanpack `--with-media` / `c76a514` ONNX 质量模型 / `0b50853` P2 体验打磨）连同 `82ad34c` 一起发版。
+
+**版本与产物**
+- 版本号四处同步 0.2.9：`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（`Cargo.lock` 自动跟随）；`CHANGELOG.md` 补 v0.2.8 与 v0.2.9。
+- 发版提交 `f7b822d` `chore: 发布 v0.2.9`；tag `v0.2.9` 已推；GitHub Release Latest：https://github.com/sevenaaaaaaaaa/wanflow/releases/tag/v0.2.9
+- 产物：`src-tauri/target/release/bundle/dmg/WanFlow_0.2.9_aarch64.dmg`，20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，未签名/未公证。
+- `/Applications/WanFlow.app` 已替换为 0.2.9；旧 0.2.3 备份在 `/tmp/WanFlow-backup-0.2.3.app`。
+- 验证：`npm run typecheck` / `npm run lint` / `npm run build` 通过；`cargo test` 96 passed / 0 failed / 2 ignored；CI（main）success。
+
+**回滚**：发版有问题发 v0.2.10 修，不删 tag；本机回退 `mv /Applications/WanFlow.app /tmp/WanFlow-0.2.9-bad.app && mv /tmp/WanFlow-backup-0.2.3.app /Applications/WanFlow.app`；版本提交可 `git revert f7b822d`。
+
+**未提交的改动**：无（`.mimosa/` 未跟踪，勿动）。
+
 ## 2026-11-23 · 收尾五项（v0.2.7）
 
 **1. 导入写入失败不再冒充「未变化」**（`scanner.rs`）

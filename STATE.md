@@ -3,11 +3,11 @@
 > 规则：只写"现在的真实情况"，不写历史。历史进 `HANDOFF.md`。
 > 每次收工前更新三处：版本、进行中、下一步。旧内容删掉，不要堆积。
 
-**最后更新**：2026-12-02 · 更新人：Antigravity · 设备：开发机（macOS）
+**最后更新**：2026-12-19 · 更新人：Claude Code · 设备：开发机（macOS）
 
 ## 一句话现状
 
-**v0.2.8+（2026-12-02 未发版，main 在 v0.2.8 之上推进 6 个提交）**：补齐工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run`/清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。
+**v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
 
 **v0.2.8（2026-11-23）· 可用性清理第三波**：智能面板结果可直接「加入选区」（语义搜索 / 智能精选 / 对话选片 / 精选集详情四处）；历史抽屉逐条撤销（新增 `undo_to`：点哪条撤到哪条之前，点已撤销的重做到那条），并修掉「智能初筛」撤销后建议不回 pending 的真 bug；网格 Shift+方向键 / Shift+点击 / Esc 改成区间替换（能缩能清），补 `role=listbox` + `aria-activedescendant`，P/X/U/星级有选区时作用于整个选区。`cargo test` 88 passed / 0 failed / 2 ignored；dmg `WanFlow_0.2.8_aarch64.dmg` 17.17 MiB。
 
