@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { exit as exitApp, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   api, fmtBytes, type AlbumItem, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
-  type ProjectItem, type ProjectQuery, type PhotosMetaFacets,
+  type ProjectItem, type ProjectQuery, type PhotosMetaFacets, type SyncReport,
 } from "./api";
 import EmptyState from "./components/EmptyState.vue";
 import PhotoGrid from "./components/PhotoGrid.vue";
@@ -23,6 +23,7 @@ import TagModal from "./components/TagModal.vue";
 import Arena from "./components/Arena.vue";
 import ExportModal from "./components/ExportModal.vue";
 import WanpackModal from "./components/WanpackModal.vue";
+import SyncModal from "./components/SyncModal.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import Storyline from "./components/Storyline.vue";
 import TaskProgress from "./components/TaskProgress.vue";
@@ -105,6 +106,7 @@ const showImport = ref(false);
 const showSmart = ref(false);
 const showFamily = ref(false);
 const showWanpack = ref<null | "pack" | "restore">(null);
+const showSync = ref(false);
 const showAlbum = ref(false);
 const showProject = ref(false);
 const deviceTimeId = ref<number | null>(null);
@@ -574,6 +576,13 @@ function onDeveloped(p: { label: string; steps: number }) {
   refresh();
 }
 
+async function onSynced(report: SyncReport) {
+  // 同步弹窗自己会展示本次结果；弹窗已关闭时才用 toast 兜底回执
+  if (!showSync.value) showToast(report.message);
+  await refresh();
+  await refreshHistory();
+}
+
 async function refreshHistory() {
   if (!showHistory.value) return;
   try {
@@ -658,6 +667,7 @@ function closeTop(): boolean {
   if (arenaGroup.value !== null) { arenaGroup.value = null; return true; }
   if (showSuggestions.value) { showSuggestions.value = false; return true; }
   if (showWanpack.value) { showWanpack.value = null; return true; }
+  if (showSync.value) { showSync.value = false; return true; }
   if (showFamily.value) { showFamily.value = false; return true; }
   if (showSmart.value) { showSmart.value = false; return true; }
   if (deviceTimeId.value !== null) { deviceTimeId.value = null; return true; }
@@ -716,7 +726,7 @@ function onKey(e: KeyboardEvent) {
     paletteOpen.value || dupGroup.value !== null || arenaGroup.value !== null ||
     showSuggestions.value || showSmart.value || showImport.value || showExport.value ||
     showTimeModal.value || showAlbum.value || showProject.value || deviceTimeId.value !== null ||
-    showTag.value || showHistory.value || showWanpack.value !== null;
+    showTag.value || showHistory.value || showWanpack.value !== null || showSync.value;
 
   if (e.key === "/" && !inLightbox && !anyOverlay) {
     e.preventDefault();
@@ -754,6 +764,7 @@ const commands = computed<Cmd[]>(() => {
     { id: "suggest", group: "导入与分析", label: `智能初筛${suggestionCount.value ? `（${suggestionCount.value} 条建议）` : ""}`, run: openSuggestions },
     { id: "smart", group: "导入与分析", label: "智能精选…", run: () => (showSmart.value = true) },
     { id: "family", group: "导入与分析", label: "家人与面孔…", run: () => (showFamily.value = true) },
+    { id: "sync", group: "协作", label: "跨设备同步与协作…", hint: "网盘 / WebDAV / 云服务", run: () => (showSync.value = true) },
     { id: "wanpack-out", group: "导入与分析", label: "打包整库…", hint: "生成 .wanpack", run: () => (showWanpack.value = "pack") },
     { id: "wanpack-in", group: "导入与分析", label: "从整库包恢复…", hint: "选 .wanpack", run: () => (showWanpack.value = "restore") },
     { id: "time", group: "整理", label: "修正拍摄时间…", hint: sel.length ? `${sel.length} 张` : "", run: () => (showTimeModal.value = true) },
@@ -987,6 +998,14 @@ function topbarLeave() {
       >
         <Icon :name="dir === 'asc' ? 'arrowUp' : 'arrowDown'" /></button>
 
+      <button
+        class="icon-btn sync-btn"
+        title="跨设备同步与协作（网盘 / WebDAV / 云服务）"
+        aria-label="跨设备同步与协作"
+        @click="showSync = true"
+      >
+        <Icon name="sync" />
+      </button>
       <button class="icon-btn help-btn" title="怎么用（?）" aria-label="使用引导" @click="startTour">
         <Icon name="help" />
       </button>
@@ -1237,7 +1256,7 @@ function topbarLeave() {
     </div>
 
     <!-- 主区域 -->
-    <EmptyState v-if="!hasLibrary && !scan.running" @pick="pickAndScan" @check-update="checkForUpdates" @restore="showWanpack = 'restore'" />
+    <EmptyState v-if="!hasLibrary && !scan.running" @pick="pickAndScan" @check-update="checkForUpdates" @restore="showWanpack = 'restore'" @sync="showSync = true" />
     <Storyline
       v-else-if="view === 'story'"
       ref="storyRef"
@@ -1398,6 +1417,13 @@ function topbarLeave() {
       @close="showProject = false"
       @applied="async (label) => { showToast(label); showProject = false; await refresh(); }"
       @browse="browseProject"
+    />
+
+    <!-- 跨设备同步与协作 -->
+    <SyncModal
+      v-if="showSync"
+      @close="showSync = false"
+      @synced="onSynced"
     />
 
     <!-- 历史抽屉 -->

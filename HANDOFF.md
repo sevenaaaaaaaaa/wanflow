@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— 跨设备同步与协作（三种承载，未发版）
+
+**为什么做**：跨设备联动需要云服务 / 网盘 / NAS 承载“工程文件”（取舍、星级、时间、标签、精选集、项目），要求所有平台都能同步、协作、合并修改，同时守住原图非破坏第一原则（只同步旁车元数据，原图一字节不动）。
+
+**做到哪**：
+- **同步引擎 `src-tauri/src/sync.rs`**：
+  - 操作日志 `SyncOp{id, device, actor, ts, lamport, kind, subject, payload}`；每设备只写自己的 `devices/<uid>.json`，共享根 `wanflow-sync.json` 清单；媒体身份用 `content_hash`（空 hash 跳过），同一 hash 多副本共享取舍/星级/时间/标签，精选集/项目成员取本机最早副本。
+  - 合并：按 `(ts, lamport, device, op_id)` 排序的确定性 LWW；字段/成员独立，`null` 清除取舍/星级/时间，`added:false` 退出成员，`deleted:true` 墓碑删精选集/项目；删除不会删照片。
+  - 本地捕获：计算当前工程状态与 `sync_snapshot` 的 diff 自动生成操作，不侵入各业务命令；首次加入以 `ts=1` 基线；写入 `sync_ops` 后统一 merge/materialize 回既有表。
+  - 写回：取舍/星级/时间/标签写 `actions(kind='sync', actor=…)` + `verdicts/time_overrides/tag_ops`（空串、`-1` 哨兵配合 `EFF_*` 清除，不改旧数据语义）；精选集/项目写 `albums/album_members/projects/project_members`，`sync_uid` 稳定标识（旧库自动补列并惰性补 uid）；同步 action 不进入本机撤销/重做栈，历史抽屉带 actor 且只读。
+  - 传输层 `SyncStore`：`folder`（网盘同步目录/挂载 NAS）、`webdav`（复用 `DavClient`，补 `list_or_empty/get_bytes/put_bytes/ensure_parent_collections` MKCOL 递级建目录）、`cloud`（自托管 REST）。敏感信息只存本机 `sync_meta.config`，状态接口只返回 `hasSecret`，不写进共享空间/日志。
+  - 命令：`sync_status / sync_configure / sync_now / sync_disconnect`（`sync_now` 异步 + `spawn_blocking`，`AppState.sync_busy` 防重入）；`db.rs` 新增 `sync_meta/sync_ops/sync_snapshot`、`actions.actor`、`albums.sync_uid`、`projects.sync_uid`。
+- **自托管云服务 `sync-server/`**：零依赖 Node（18+）`server.mjs`，`GET/PUT /v1/workspaces/:ws/manifest`、`GET /v1/workspaces/:ws/devices`、`GET/PUT /v1/workspaces/:ws/devices/:uid`、`/healthz`；Bearer Token（`WANFLOW_SYNC_TOKEN`）、ID 校验、原子写、`Dockerfile`、`README.md`、3 条 `node:test`。
+- **前端**：`api.ts` 同步类型/方法 + `HistoryEntry.actor`；新增 `SyncModal.vue`（三方式切换、称呼/设备名、网盘目录选择器、WebDAV 账密/远端目录、云服务地址/令牌/空间 ID/名称、连接后显示空间 ID/复制/设备列表/上次结果/立即同步/修改设置/断开；亮暗 + ≤860 单列 + ≤640 底部弹层，手机默认云服务）；`App.vue` 顶栏同步按钮（`Icon.vue` 新增 `sync`）、命令面板「协作」入口、Esc/Android 返回键/overlay 栈、同步后刷新与回执；`HistoryDrawer.vue` 同步记录显示「只读」，不显示撤到此处；`dev/mock.ts` 浏览器预览桩。
+- **文档**：`docs/同步与协作.md`（三种承载部署、共享目录结构、op 类型、LWW 规则、落地方式、安全边界、明确限制）；`sync-server/README.md`；`.gitignore` 忽略 `sync-server/sync-data/`。
+
+**验证**：
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib`：**130 passed / 0 failed / 2 ignored**（含 7 条 sync：目录集成合并取舍/标签/精选集/项目；并发编辑后写者胜并收敛；清除取舍/星级与标签撤销；时间修正与精选集移出/删除；只读撤销；WebDAV 与云服务经进程内 HTTP 桩两设备往返）。
+- `cd sync-server && node --test`：3 passed（manifest/设备往返与列表、Bearer 鉴权、非法 ID/错配/方法拒绝）。
+- `npm run typecheck` / `npm run lint` / `npm run build` 全绿；改动 `.vue` 新增行无硬编码颜色（scoped 样式仅 token，无 emoji，图标走 Icon.vue）。
+- Android 模拟器（复用旧调试库）增量构建 `npx tauri android build --debug --apk --target aarch64 --ci` 成功；安装启动 → 打开同步弹窗（深/浅色截图：三方式、字段、已连接卡片、设备列表、底部弹层滚动均正常）→ 填本机 Node 云服务 `http://10.0.2.2:8787` 连接成功生成空间 ID → 立即同步上传 1 条本地操作 → 以第二设备 PUT 星级/标签 op → Android 同步显示「拉取 2 条…合并写入 2 项」→ DB 验证 `verdicts` 星级 5、标签 `tag_members` 3 副本、`actions(kind='sync', actor='妈妈/爸爸')`；历史抽屉两条同步记录显示「只读」、本地记录仍可撤到此处。桌面宽度 1280/800 用 WebView metrics 模拟核对亮暗样式（紧凑卡片 + ≤860 单列）通过。iOS 仅确保代码无平台专属分支，未重跑构建。
+- 限制（已写入文档）：仅同步元数据；手动同步无后台监听；无端到端加密/每用户 ACL（云服务是共享令牌）；一个活动空间；含人物/设备的智能项目跳过并提示；时间备注不跨设备；AI/人脸/时钟偏移/评分不同步；旧素材空 hash 跳过。
+
+**回滚**：`git revert <本次提交>`（新增表/列与 `sync_uid` 均为兼容加列，不删原图与既有整理数据；`sync-server` 整个目录随提交回退；本机测试空间数据在 `sync-server/sync-data` 或 `DATA_DIR` 可手动删除）。
+
+**为什么停**：三种承载 + 合并 + 全平台界面与文档已完成并通过单测、Node 协议测试与 Android 模拟器端到端；待两台真实家庭设备 + 真实网盘/NAS/WebDAV 验收后再决定发版与是否补自动同步/端到端加密。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— 移动端基础支持（iOS / Android，未发版）
 
 **查出什么**：仓库此前只有移动端图标素材与 `RESEARCH.md` 提及，没有 Tauri 移动入口、原生工程或移动端导入链路；`src-tauri/gen/` 整目录被 `.gitignore` 忽略。

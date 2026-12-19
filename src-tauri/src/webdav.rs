@@ -47,11 +47,9 @@ impl DavClient {
         if let Some(d) = depth {
             req = req.header("Depth", d);
         }
-        req = req
-            .basic_auth(&self.username, Some(&self.password))
-            .header("Content-Type", "application/xml");
+        req = req.basic_auth(&self.username, Some(&self.password));
         if method == "PROPFIND" {
-            req = req.body(PROPFIND_BODY);
+            req = req.header("Content-Type", "application/xml").body(PROPFIND_BODY);
         }
         let resp = req.send().map_err(|e| format!("连接失败: {e}"))?;
         Ok(resp)
@@ -79,6 +77,84 @@ impl DavClient {
         }
         let xml = resp.text().map_err(|e| e.to_string())?;
         Ok(parse_multistatus(&xml, &self.base))
+    }
+
+    /// 与 `list` 相同，但目录不存在（404）时返回空列表。同步目录首次创建时用。
+    pub fn list_or_empty(&self, path: &str) -> Result<Vec<DavEntry>, String> {
+        let resp = self.request("PROPFIND", path, Some("1"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(Vec::new());
+        }
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err("用户名或密码不对（401）".into());
+        }
+        if !resp.status().is_success() && resp.status().as_u16() != 207 {
+            return Err(format!("列目录失败：服务器返回 {}", resp.status()));
+        }
+        let xml = resp.text().map_err(|e| e.to_string())?;
+        Ok(parse_multistatus(&xml, &self.base))
+    }
+
+    /// 读取远端文件；不存在返回 Ok(None)。
+    pub fn get_bytes(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
+        let resp = self.request("GET", rel, None)?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err("用户名或密码不对（401）".into());
+        }
+        if !resp.status().is_success() {
+            return Err(format!("下载失败 {rel}：服务器返回 {}", resp.status()));
+        }
+        let bytes = resp.bytes().map_err(|e| format!("读取失败: {e}"))?;
+        Ok(Some(bytes.to_vec()))
+    }
+
+    /// 上传文件（必要时逐级 MKCOL 建目录）。用于同步清单与设备日志。
+    pub fn put_bytes(&self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        self.ensure_parent_collections(rel)?;
+        let url = format!("{}{}", self.base, rel);
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .put(&url)
+            .basic_auth(&self.username, Some(&self.password))
+            .header("Content-Type", "application/json")
+            .body(bytes.to_vec())
+            .send()
+            .map_err(|e| format!("上传失败: {e}"))?;
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err("用户名或密码不对（401）".into());
+        }
+        if !resp.status().is_success() {
+            return Err(format!("上传失败 {rel}：服务器返回 {}", resp.status()));
+        }
+        Ok(())
+    }
+
+    fn ensure_parent_collections(&self, rel: &str) -> Result<(), String> {
+        let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() <= 1 {
+            return Ok(());
+        }
+        let mut prefix = String::new();
+        for dir in &parts[..parts.len() - 1] {
+            prefix.push_str(dir);
+            prefix.push('/');
+            let resp = self.request("MKCOL", &prefix, None)?;
+            let st = resp.status();
+            if st.is_success() || st == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+                continue;
+            }
+            if st == reqwest::StatusCode::UNAUTHORIZED {
+                return Err("用户名或密码不对（401）".into());
+            }
+            return Err(format!("创建远端目录 {prefix} 失败：服务器返回 {st}"));
+        }
+        Ok(())
     }
 
     /// 递归列目录（BFS），带目录数/文件数上限保护。

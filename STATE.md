@@ -7,6 +7,8 @@
 
 ## 一句话现状
 
+**跨设备同步与协作（未发版）**：新增三种承载方式——网盘/NAS 同步目录、WebDAV（NAS / Alist / Nextcloud）、自托管云服务（`sync-server/`，零依赖 Node + Docker + Bearer Token）；各端（macOS / Windows / iOS / Android）共用同一套操作日志：只同步取舍、星级、时间修正、标签、精选集、手工项目与可移植智能项目，**原图不上传、不改写**；媒体身份用 `content_hash`，每设备只写自己的 `devices/<uid>.json`，按 `(ts, lamport, device, op_id)` 确定性 LWW 合并，删除走墓碑；本机用快照 diff 自动捕获本地修改并写回既有旁车事件表（`actions(kind='sync')` 只读、不进入本机撤销栈，历史抽屉带来源称呼）；新增 `sync_status/sync_configure/sync_now/sync_disconnect` 命令与顶栏/命令面板/空库欢迎页「跨设备同步与协作」弹窗（三方式配置、空间 ID 复制、设备列表、上次结果、亮暗与移动端底部弹层）。Rust 全量 **130 passed / 0 failed / 2 ignored**（含 7 条 sync 测试：目录、WebDAV/云服务 HTTP 桩、冲突收敛、清除与移除、时间、只读撤销），`sync-server` Node 3 条测试通过；Android 模拟器已连本机 Node 云服务完成配置→首次同步→拉取第二设备星级/标签→历史只读与亮暗主题验证；iOS 仅代码兼容（未重跑构建）。文档见 `docs/同步与协作.md`。
+
 **移动端基础支持（iOS / Android，未发版）**：补齐 Tauri 移动端工程与入口（`src-tauri/gen/apple`、`src-tauri/gen/android`），数据/缓存落到 `app_data_dir()`；手机相册经系统选择器多选后复制进应用私有 `mobile_inbox/<批次>/`，以 `mobile` 来源入池（原片不动、保留拍摄时间、重复副本可折叠）；前端完成移动端顶栏/底部动作栏/底部弹层/安全区/触控按钮/灯箱关闭/视频占位，Android 支持系统栏明暗与返回键（关浮层→网格回故事线→退出），桌面专用入口（导出目录/整库包/本地 ONNX/桌面更新包）在手机端给出明确提示。Android 模拟器已端到端验证导入/网格/故事线/灯箱/暗色/返回键；iOS 模拟器已构建并验证首页渲染，系统相册选择器尚未人工点测。
 
 **v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
@@ -27,12 +29,13 @@
 规模：Rust `src-tauri/src` 7366 行 / 前端 `src` 7473 行；**45 个 Tauri 命令**；`cargo test` **62 个测试全绿**（另有 `tests/scene_calibration.rs` 手工校准工具，默认 ignored）；`npm run build` 通过。
 交互：**故事线三种成页——按天 / 按事件（边界 = 6h 间隔，设备不参与）/ 按场景**（场景键读 `media.scene_group`；没有索引时回退事件并提示，左栏有「重建场景」入口；真实库已建索引：30/30 张有向量、30 场——这 30 张彼此无关，每张一场）+ 定量显影 + Litmus 风格 token（`src/tokens.css`）+ 键盘优先挑图 + ⌘K 命令面板 + 浮动 Dock 动作栏 + 明暗双主题。视觉已去特效：**单张纸**、无快门白闪 / 整页飞行 / 旋转堆叠；浏览器演示库改用摄影感样片（仅 DEV，生产构建 tree-shake）。2026-11-06 又按微件视觉规范做了一轮**扁平化**（`52ac1c5`）：去掉投影 / 毛玻璃 / 背景辉光 / 相纸颗粒与显影白闪，字重只留 400 与 500，最小字号 11px，边框统一 0.5px；浮层改不透明表面色。同日晚些时候按 `ui-ux-pro-max` 生成了设计系统并落盘 `design-system/wanflow/MASTER.md`（Organic Biophilic：sage neutral + calm teal），`src/tokens.css` 换成暖纸底 / 中性石墨 / 单一青强调，投影只回给浮层（弹窗、命令面板、抽屉、灯箱、Dock、相纸、引导卡），两套主题按同一色板对齐。2026-11-07 把浅色设为默认（首帧定主题，不闪深色），版本升 0.2.0 并发版。
 入口与引导：空状态**可直接玩一页**（改张数/显影/再玩一次），两个导入入口直接落到对应 tab；顶栏只保留一个动作入口「**继续整理 N 张**」；首次运行自动开 **4 步跟随式引导**（做一步自动前进，`?` 重放，Esc/先不看写 localStorage）。
-蓝图 v0.3 里的在线协同（CRDT）、本地加密库**尚未开始**；`.wanpack` 整库打包的**引擎已落地**（见下），UI 与 `--with-media` 二期未做。
+跨设备同步/协作已按操作日志 + LWW 落地（未发版，见 `docs/同步与协作.md`）；本地加密库**尚未开始**；`.wanpack` 整库打包的**引擎已落地**（见下），UI 与 `--with-media` 二期未做。
 
 ## 进行中
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
+| 跨设备同步与协作（v0.3 协同） | 未发版：目录 / WebDAV / 自托管云服务三种承载 + 操作日志确定性合并 + 同步记录只读 + 三端共用；Rust 7 条 sync 测试、Node 协议测试、Android 模拟器端到端通过 | 真实两台设备 + 真实网盘/NAS/WebDAV 传输验收；iOS 构建未重跑；手动同步（无后台监听）；无端到端加密/每用户权限；共享空间仅一个活动空间；含人物/设备筛选的智能项目不同步 | Claude Code（2026-12-19） |
 | 移动端基础支持（iOS / Android） | 未发版：原生工程 + 手机相册导入 + 移动端布局/手势/暗色状态栏/返回键已实现；Android 模拟器端到端通过，iOS 模拟器构建与首页渲染通过 | iOS 真机验证签名/发布与 PHPicker 交互；Android 真机验证系统相册选择器与返回键；Android Photo Picker 只暴露别名文件名（后缀保留、拍摄时间已保留）；iOS 暗色切换暂隐藏（缺状态栏样式桥接） | Claude Code（2026-12-19） |
 | v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | **已发版**：1A/1B/1C + 第 2 步首片 + 第 2–5 批全部合入（`6168b1e`、`007a4b1`、`c41c258`、`5199b6f`、`cb4c2ce`、`7ee2eb9`、`9d74726`、`19a5b7d`）；Windows 兼容修正与发布工作流已加 | 真机验收第 2–5 批与 Windows 安装包；跨副本决策/标签/相册合并需单列 dry-run 方案；下一步 WebDAV/NAS 远端引用式或时间证据诊断 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
@@ -59,13 +62,14 @@
 
 ## 下一步（按先后顺序）
 
-0. **移动端真机验收（iOS / Android，未发版）**：Android 真机走一遍相册多选导入/重复导入折叠/返回键/暗色系统栏；iOS 在带完整 Simulator 或真机的环境点一遍系统相册多选导入，并补签名/上架配置。之后再做 iOS 暗色状态栏桥接与 Android 相册原文件名（可选）。
-1. **试用 v0.2.4 的 5 个变化**：导入一次看回执数量；点分析看百分比是否从 0 递增；断网导出看是否提示中文；点三个危险按钮看是否先弹确认；亮色主题下悬停缩略图看留/弃/星是否清晰。
-2. **用真实家庭照片校准场景阈值**：准备一批含「同场景多拍 / 跨设备同一天」的照片 + `labels.csv`，跑 `WF_CALIB_DIR=<目录> cargo test --test scene_calibration -- --ignored --nocapture`；按合并率 ≥80%、误并 ≤10% 选 `min_sim / max_gap / max_span`，再改 `SceneParams` 默认值并重建场景。
-3. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
-4. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
-5. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
-6. **验收 v0.3.1 安装包**：macOS dmg 与 Windows `.exe`/`.msi` 各装一次；重点点一遍第 2–5 批（项目/校时/详情/图库筛选）与 Windows 模型下载路径。之后继续蓝图 v0.3（本地加密库 / 视觉审计 Top4-B / 演示样片升级）。
+0. **跨设备同步验收（未发版）**：用两台真实设备（macOS + Android/iOS，或 macOS + Windows）分别走一遍三种方式：① 网盘同步文件夹 ② NAS/WebDAV（群晖/威联通/Alist）③ 本机 `node sync-server/server.mjs`；各做取舍/星级/标签/时间/精选集/项目修改，交替同步看是否收敛、归属是否正确、历史同步记录是否只读。之后按需补后台定时同步与端到端加密。
+1. **移动端真机验收（iOS / Android，未发版）**：Android 真机走一遍相册多选导入/重复导入折叠/返回键/暗色系统栏；iOS 在带完整 Simulator 或真机的环境点一遍系统相册多选导入，并补签名/上架配置。之后再做 iOS 暗色状态栏桥接与 Android 相册原文件名（可选）。
+2. **试用 v0.2.4 的 5 个变化**：导入一次看回执数量；点分析看百分比是否从 0 递增；断网导出看是否提示中文；点三个危险按钮看是否先弹确认；亮色主题下悬停缩略图看留/弃/星是否清晰。
+3. **用真实家庭照片校准场景阈值**：准备一批含「同场景多拍 / 跨设备同一天」的照片 + `labels.csv`，跑 `WF_CALIB_DIR=<目录> cargo test --test scene_calibration -- --ignored --nocapture`；按合并率 ≥80%、误并 ≤10% 选 `min_sim / max_gap / max_span`，再改 `SceneParams` 默认值并重建场景。
+4. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
+5. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
+6. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
+7. **验收 v0.3.1 安装包**：macOS dmg 与 Windows `.exe`/`.msi` 各装一次；重点点一遍第 2–5 批（项目/校时/详情/图库筛选）与 Windows 模型下载路径。之后继续蓝图 v0.3（本地加密库 / 视觉审计 Top4-B / 演示样片升级）。
 
 ## 阻塞 / 需要人决定
 
@@ -90,6 +94,7 @@
 
 | 日期 | 做了什么 | 回滚方式 |
 |---|---|---|
+| 2026-12-19 | `feat`: 跨设备同步与协作（网盘/NAS 目录、WebDAV、自托管云服务；操作日志 LWW 合并；同步记录只读 + 来源归属；SyncModal/API/文档/Node 服务） | `git revert <本次提交>`；新增表 `sync_meta`/`sync_ops`/`sync_snapshot` 与 `actions.actor`/`albums.sync_uid`/`projects.sync_uid` 为加列，不删原图与既有旁车数据；本地 `sync-server/sync-data` 可手动删 |
 | 2026-12-19 | `feat`: 移动端基础支持（iOS/Android 原生工程、手机相册导入入池、移动端布局/手势/暗色状态栏/返回键、桌面专用入口提示） | `git revert <本次提交>`；生成的 `src-tauri/gen/` 一并回退，已安装的移动端调试包需卸载 |
 | 2026-12-19 | `chore`: 发布 v0.3.1（统一素材池 + 第 2–5 批 + macOS/Windows 兼容 + Windows 构建工作流） | 发新版本修，**不删 tag** |
 | 2026-12-19 | `fix`: 补 macOS/Windows 跨平台兼容（模型缓存目录、照片图库提示、路径分隔符、更新检查安装包匹配） | `git revert <本次提交>` |

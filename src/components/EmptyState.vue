@@ -3,7 +3,7 @@ import { onMounted, ref } from "vue";
 import { api } from "../api";
 import Icon from "./Icon.vue";
 
-const emit = defineEmits<{ pick: [kind: "folder" | "photos"]; checkUpdate: []; restore: [] }>();
+const emit = defineEmits<{ pick: [kind: "folder" | "photos"]; checkUpdate: []; restore: []; sync: [] }>();
 
 // 版本号来自 package.json（vite define），发版不再需要手改界面
 const version = __APP_VERSION__;
@@ -57,6 +57,9 @@ function reset() {
         </div>
         <button v-if="!isMobile" class="restore-link" @click="emit('restore')">
           <Icon name="layers" :size="14" /> 已经用 WanFlow 整理过？从整库包恢复…
+        </button>
+        <button class="restore-link sync-entry" @click="emit('sync')">
+          <Icon name="sync" :size="14" /> 已经在其他设备整理过？连接网盘 / NAS / 云服务同步…
         </button>
         <p class="fine">
           {{ isMobile ? "从系统相册复制导入，不改动相册原片 · 自动去重、恢复拍摄时间" : "支持 QQ / 微信保存的照片 · 自动去重、从文件名恢复拍摄时间 · 随时 ⌘Z 撤销" }}
@@ -240,6 +243,15 @@ h1 em {
 }
 .restore-link:hover {
   color: var(--accent-ink);
+}
+.restore-link + .restore-link {
+  margin-left: var(--sp-16);
+}
+@media (max-width: 640px) {
+  .restore-link + .restore-link {
+    display: flex;
+    margin-left: 0;
+  }
 }
 .fine {
   margin: var(--sp-16) 0 0;

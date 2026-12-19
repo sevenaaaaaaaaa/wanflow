@@ -37,7 +37,8 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
             kind TEXT NOT NULL,
             label TEXT NOT NULL,
             created_at INTEGER NOT NULL,
-            undone INTEGER NOT NULL DEFAULT 0
+            undone INTEGER NOT NULL DEFAULT 0,
+            actor TEXT
         );
 
         CREATE TABLE IF NOT EXISTS verdicts(
@@ -85,7 +86,8 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
             note TEXT,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            sync_uid TEXT
         );
 
         CREATE TABLE IF NOT EXISTS album_members(
@@ -213,7 +215,8 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
             kind TEXT NOT NULL DEFAULT 'manual',
             query_json TEXT,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            sync_uid TEXT
         );
 
         CREATE TABLE IF NOT EXISTS project_members(
@@ -227,6 +230,30 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
         CREATE TABLE IF NOT EXISTS schema_migrations(
             name TEXT PRIMARY KEY,
             applied_at INTEGER NOT NULL
+        );
+
+        -- 跨设备同步：同步配置/状态、操作日志（CRDT 合并后落成的本地状态）、最近一次本地快照
+        CREATE TABLE IF NOT EXISTS sync_meta(
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_ops(
+            op_id TEXT PRIMARY KEY,
+            device_uid TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT '',
+            ts INTEGER NOT NULL,
+            lamport INTEGER NOT NULL DEFAULT 0,
+            kind TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            received_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sync_ops_device ON sync_ops(device_uid);
+        CREATE INDEX IF NOT EXISTS idx_sync_ops_subject ON sync_ops(subject);
+        CREATE TABLE IF NOT EXISTS sync_snapshot(
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
         );
     ",
     )?;
@@ -293,6 +320,40 @@ fn ensure_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
             conn.execute(sql, [])?;
         }
     }
+    let action_cols: std::collections::HashSet<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(actions)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        rows.flatten().collect()
+    };
+    if !action_cols.contains("actor") {
+        conn.execute("ALTER TABLE actions ADD COLUMN actor TEXT", [])?;
+    }
+    let album_cols: std::collections::HashSet<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(albums)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        rows.flatten().collect()
+    };
+    if !album_cols.contains("sync_uid") {
+        conn.execute("ALTER TABLE albums ADD COLUMN sync_uid TEXT", [])?;
+    }
+    let project_cols: std::collections::HashSet<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(projects)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        rows.flatten().collect()
+    };
+    if !project_cols.contains("sync_uid") {
+        conn.execute("ALTER TABLE projects ADD COLUMN sync_uid TEXT", [])?;
+    }
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_sync_uid
+         ON albums(sync_uid) WHERE sync_uid IS NOT NULL",
+        [],
+    )?;
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_sync_uid
+         ON projects(sync_uid) WHERE sync_uid IS NOT NULL",
+        [],
+    )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_media_source ON media(source_id)",
         [],
@@ -330,7 +391,7 @@ pub fn now_secs() -> i64 {
 
 // —— 有效状态查询片段（排除已撤销 action 的最新事件）——
 pub const EFF_DECISION: &str = "LEFT JOIN (
-    SELECT v.media_id AS mid, v.decision AS decision
+    SELECT v.media_id AS mid, NULLIF(v.decision, '') AS decision
     FROM verdicts v
     JOIN (SELECT v2.media_id AS mm, MAX(v2.id) AS mx
           FROM verdicts v2 JOIN actions a2 ON a2.id = v2.action_id AND a2.undone = 0
@@ -338,7 +399,8 @@ pub const EFF_DECISION: &str = "LEFT JOIN (
 ) vd ON vd.mid = m.id";
 
 pub const EFF_STARS: &str = "LEFT JOIN (
-    SELECT v.media_id AS mid3, v.stars AS stars
+    SELECT v.media_id AS mid3,
+           CASE WHEN v.stars < 0 THEN NULL ELSE v.stars END AS stars
     FROM verdicts v
     JOIN (SELECT v2.media_id AS mm3, MAX(v2.id) AS mx3
           FROM verdicts v2 JOIN actions a2 ON a2.id = v2.action_id AND a2.undone = 0
@@ -346,7 +408,8 @@ pub const EFF_STARS: &str = "LEFT JOIN (
 ) vs ON vs.mid3 = m.id";
 
 pub const EFF_TIME: &str = "LEFT JOIN (
-    SELECT t.media_id AS mid4, t.new_time AS eff
+    SELECT t.media_id AS mid4,
+           CASE WHEN t.new_time < 0 THEN NULL ELSE t.new_time END AS eff
     FROM time_overrides t
     JOIN (SELECT t2.media_id AS mm4, MAX(t2.id) AS mx4
           FROM time_overrides t2 JOIN actions a3 ON a3.id = t2.action_id AND a3.undone = 0

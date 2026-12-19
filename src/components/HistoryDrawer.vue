@@ -24,13 +24,22 @@ function fmt(ts: number): string {
       <div class="body">
         <p class="hint" style="margin-bottom: var(--sp-8)">
           每条都能单独回退（点右边的按钮 = 撤销到那一步之前）。导入、打包、导出不在撤销范围；照片原文件永远不动。
+          来自其他设备的同步记录是只读的，不会被本机撤销，要改请直接重新操作照片。
         </p>
         <p v-if="entries.length === 0" class="hint">还没有操作记录</p>
-        <div v-for="e in entries" :key="e.id" class="history-item" :class="{ undone: e.undone }">
+        <div
+          v-for="e in entries"
+          :key="e.id"
+          class="history-item"
+          :class="{ undone: e.undone, synced: e.kind === 'sync' }"
+        >
           <span aria-hidden="true">{{ e.undone ? "○" : "●" }}</span>
           <span class="label">{{ e.label }}</span>
+          <span v-if="e.actor && e.kind !== 'sync'" class="actor">{{ e.actor }}</span>
           <span class="t">{{ fmt(e.createdAt) }}</span>
+          <span v-if="e.kind === 'sync'" class="readonly" title="同步合并的记录是只读的">只读</span>
           <button
+            v-else
             class="ghost"
             style="padding: var(--sp-2) var(--sp-8); font-size: var(--fs-1)"
             :title="e.undone ? '重做到这一步' : '撤销到这一步之前'"
@@ -43,3 +52,24 @@ function fmt(ts: number): string {
     </div>
   </div>
 </template>
+
+<style scoped>
+.actor {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-1);
+  line-height: 1.6;
+}
+.readonly {
+  flex: none;
+  color: var(--text-4);
+  font-size: var(--fs-1);
+  padding: var(--sp-2) var(--sp-8);
+}
+.history-item.synced .label {
+  color: var(--text-2);
+}
+</style>

@@ -1,6 +1,6 @@
 // 仅开发期：浏览器里没有 Tauri 运行时，用一份可达的演示库驱动界面。
 // 生产构建里 import.meta.env.DEV 为 false，且入口会检查 __TAURI_INTERNALS__，不会生效。
-import type { AlbumItem, HistoryEntry, MediaItem, Stats } from "../api";
+import type { AlbumItem, HistoryEntry, MediaItem, Stats, SyncConfigInput, SyncReport, SyncStatus } from "../api";
 import { api } from "../api";
 
 function hasTauri(): boolean {
@@ -383,6 +383,89 @@ export function installDevMock(): void {
     return last.label;
   };
   api.history = async () => history;
+  let syncStatus: SyncStatus = {
+    configured: false,
+    transport: null,
+    actor: "我的设备",
+    deviceUid: "dev-mock",
+    deviceName: "浏览器预览",
+    platform: "web",
+    workspaceId: null,
+    workspaceName: null,
+    folderPath: null,
+    url: null,
+    username: null,
+    remotePath: null,
+    cloudUrl: null,
+    hasSecret: false,
+    lastSyncAt: null,
+    lastReport: null,
+    peers: [],
+    opCount: 0,
+  };
+  api.syncStatus = async () => syncStatus;
+  api.syncConfigure = async (config: SyncConfigInput) => {
+    syncStatus = {
+      ...syncStatus,
+      configured: true,
+      transport: config.transport,
+      actor: config.actor?.trim() || "我的设备",
+      deviceName: config.deviceName?.trim() || "浏览器预览",
+      workspaceId: config.workspaceId?.trim() || "ws-mock",
+      workspaceName: config.workspaceName?.trim() || "家庭照片协作空间（演示）",
+      folderPath: config.folderPath ?? null,
+      url: config.url ?? null,
+      username: config.username ?? null,
+      remotePath: config.remotePath ?? null,
+      cloudUrl: config.cloudUrl ?? null,
+      hasSecret: Boolean(config.password || config.token || syncStatus.hasSecret),
+    };
+    return syncStatus;
+  };
+  api.syncNow = async () => {
+    const at = Math.floor(Date.now() / 1000);
+    const report: SyncReport = {
+      at,
+      transport: syncStatus.transport ?? "folder",
+      pushed: 0,
+      pulled: 0,
+      applied: { decisions: 0, stars: 0, times: 0, tags: 0, albums: 0, projects: 0 },
+      skipped: 0,
+      peers: 1,
+      message: "浏览器演示环境：已模拟一次同步（不会真的读写网盘或服务器）",
+    };
+    syncStatus = {
+      ...syncStatus,
+      lastSyncAt: at,
+      lastReport: report,
+      peers: [
+        {
+          deviceUid: syncStatus.deviceUid,
+          actor: syncStatus.actor,
+          deviceName: syncStatus.deviceName,
+          platform: syncStatus.platform,
+          updatedAt: at,
+          opCount: 0,
+          isSelf: true,
+        },
+      ],
+    };
+    return report;
+  };
+  api.syncDisconnect = async () => {
+    syncStatus = {
+      ...syncStatus,
+      configured: false,
+      transport: null,
+      workspaceId: null,
+      workspaceName: null,
+      hasSecret: false,
+      lastSyncAt: null,
+      lastReport: null,
+      peers: [],
+    };
+    return syncStatus;
+  };
   api.exportStatus = async () => ({ running: false, phase: "", done: 0, total: 0, current: "" });
   api.listSources = async () => [];
   // 精选集：演示库里给两本，方便在浏览器里试「加入精选集」

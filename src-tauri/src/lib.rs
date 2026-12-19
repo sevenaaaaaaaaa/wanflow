@@ -20,6 +20,7 @@ pub mod scanner;
 pub mod source;
 mod smart;
 mod state;
+pub mod sync;
 mod tags;
 mod thumbs;
 pub mod wanpack;
@@ -80,6 +81,7 @@ pub fn run() {
                 export: Mutex::new(state::ScanStatus::default()),
                 cancel_scan: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 cancel_analyze: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                sync_busy: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             });
             Ok(())
         })
@@ -138,6 +140,10 @@ pub fn run() {
             commands::wanpack_restore_live,
             commands::wanpack_last_swap,
             commands::restart_app,
+            sync::sync_status,
+            sync::sync_configure,
+            sync::sync_now,
+            sync::sync_disconnect,
             smart::clip_status,
             smart::clip_download,
             smart::embed_all,

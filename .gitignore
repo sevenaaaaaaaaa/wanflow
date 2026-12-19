@@ -21,6 +21,9 @@ src-tauri/gen/*
 *.db-journal
 _build-cache/
 
+# 自托管同步服务默认数据目录
+sync-server/sync-data/
+
 # 本地环境与密钥
 .env
 .env.*

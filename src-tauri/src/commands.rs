@@ -1542,7 +1542,7 @@ fn mark_redone_conn(conn: &Connection, id: i64, kind: &str) -> Result<(), String
 fn undo_last_conn(conn: &Connection) -> Result<Option<String>, String> {
     let row: Option<(i64, String, String)> = conn
         .query_row(
-            "SELECT id, label, kind FROM actions WHERE undone = 0 ORDER BY id DESC LIMIT 1",
+            "SELECT id, label, kind FROM actions WHERE undone = 0 AND kind <> 'sync' ORDER BY id DESC LIMIT 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1560,7 +1560,8 @@ fn redo_last_conn(conn: &Connection) -> Result<Option<String>, String> {
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, label, kind FROM actions
-             WHERE undone = 1 AND id > COALESCE((SELECT MAX(id) FROM actions WHERE undone = 0), 0)
+             WHERE undone = 1 AND kind <> 'sync'
+               AND id > COALESCE((SELECT MAX(id) FROM actions WHERE undone = 0 AND kind <> 'sync'), 0)
              ORDER BY id DESC LIMIT 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -1576,21 +1577,24 @@ fn redo_last_conn(conn: &Connection) -> Result<Option<String>, String> {
 }
 
 fn undo_to_conn(conn: &Connection, action_id: i64) -> Result<Option<String>, String> {
-    let target: Option<(i64, String, i64)> = conn
+    let target: Option<(i64, String, i64, String)> = conn
         .query_row(
-            "SELECT id, label, undone FROM actions WHERE id = ?1",
+            "SELECT id, label, undone, kind FROM actions WHERE id = ?1",
             [action_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .ok();
-    let Some((_, label, undone)) = target else {
+    let Some((_, label, undone, kind)) = target else {
         return Ok(None);
     };
+    if kind == "sync" {
+        return Err("同步合并的记录是只读的；如需修改请直接重新操作照片".into());
+    }
     if undone == 0 {
         // 撤销到这一条之前：它自己和它之后的所有有效动作一起回退
         let rows: Vec<(i64, String)> = {
             let mut stmt = conn
-                .prepare("SELECT id, kind FROM actions WHERE id >= ?1 AND undone = 0 ORDER BY id")
+                .prepare("SELECT id, kind FROM actions WHERE id >= ?1 AND undone = 0 AND kind <> 'sync' ORDER BY id")
                 .map_err(|e| e.to_string())?;
             let mapped = stmt
                 .query_map([action_id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1605,7 +1609,7 @@ fn undo_to_conn(conn: &Connection, action_id: i64) -> Result<Option<String>, Str
         // 点的是已撤销的一条：重做到它为止
         let rows: Vec<(i64, String)> = {
             let mut stmt = conn
-                .prepare("SELECT id, kind FROM actions WHERE id <= ?1 AND undone = 1 ORDER BY id")
+                .prepare("SELECT id, kind FROM actions WHERE id <= ?1 AND undone = 1 AND kind <> 'sync' ORDER BY id")
                 .map_err(|e| e.to_string())?;
             let mapped = stmt
                 .query_map([action_id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1646,6 +1650,7 @@ pub struct HistoryEntry {
     pub kind: String,
     pub undone: bool,
     pub created_at: i64,
+    pub actor: Option<String>,
 }
 
 #[tauri::command]
@@ -1653,7 +1658,7 @@ pub fn history(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<His
     let conn = lock(&state.db);
     let mut stmt = conn
         .prepare(
-            "SELECT id, label, kind, undone, created_at FROM actions
+            "SELECT id, label, kind, undone, created_at, actor FROM actions
              ORDER BY id DESC LIMIT ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -1665,6 +1670,7 @@ pub fn history(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<His
                 kind: r.get(2)?,
                 undone: r.get(3)?,
                 created_at: r.get(4)?,
+                actor: r.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?

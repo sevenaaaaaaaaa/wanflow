@@ -148,6 +148,76 @@ export interface HistoryEntry {
   kind: string;
   undone: boolean;
   createdAt: number;
+  /** 同步合并产生的操作会带上来源设备的称呼；本机操作是 null */
+  actor?: string | null;
+}
+
+export type SyncTransport = "folder" | "webdav" | "cloud";
+
+export interface SyncPeer {
+  deviceUid: string;
+  actor: string;
+  deviceName: string;
+  platform: string;
+  updatedAt: number;
+  opCount: number;
+  isSelf: boolean;
+}
+
+export interface SyncAppliedCounts {
+  decisions: number;
+  stars: number;
+  times: number;
+  tags: number;
+  albums: number;
+  projects: number;
+}
+
+export interface SyncReport {
+  at: number;
+  transport: string;
+  pushed: number;
+  pulled: number;
+  applied: SyncAppliedCounts;
+  skipped: number;
+  peers: number;
+  message: string;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  transport: SyncTransport | null;
+  actor: string;
+  deviceUid: string;
+  deviceName: string;
+  platform: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  folderPath: string | null;
+  url: string | null;
+  username: string | null;
+  remotePath: string | null;
+  cloudUrl: string | null;
+  hasSecret: boolean;
+  lastSyncAt: number | null;
+  lastReport: SyncReport | null;
+  peers: SyncPeer[];
+  opCount: number;
+}
+
+export interface SyncConfigInput {
+  transport: SyncTransport;
+  actor?: string;
+  deviceName?: string;
+  folderPath?: string;
+  url?: string;
+  username?: string;
+  password?: string;
+  remotePath?: string;
+  cloudUrl?: string;
+  token?: string;
+  workspaceId?: string;
+  workspaceName?: string;
 }
 
 export interface TimeDiffRow {
@@ -581,6 +651,10 @@ export const api = {
   /** 历史抽屉里点某一条：撤销到这条之前 / 重做到这一条 */
   undoTo: (actionId: number) => invoke<string | null>("undo_to", { actionId }),
   history: (limit?: number) => invoke<HistoryEntry[]>("history", { limit }),
+  syncStatus: () => invoke<SyncStatus>("sync_status"),
+  syncConfigure: (config: SyncConfigInput) => invoke<SyncStatus>("sync_configure", { config }),
+  syncNow: () => invoke<SyncReport>("sync_now"),
+  syncDisconnect: () => invoke<SyncStatus>("sync_disconnect"),
   batchTimePreview: (spec: BatchTimeSpec) => invoke<TimeDiffRow[]>("batch_time_preview", { spec }),
   batchTimeApply: (spec: BatchTimeSpec) => invoke<string>("batch_time_apply", { spec }),
   setDeviceClockOffset: (id: number, offsetSec: number) =>

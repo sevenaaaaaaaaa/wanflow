@@ -39,4 +39,6 @@ pub struct AppState {
     /// 扫描/分析在每块（64/50 张）边界检查一次。
     pub cancel_scan: Arc<AtomicBool>,
     pub cancel_analyze: Arc<AtomicBool>,
+    /// 同步任务互斥位，避免用户连点导致同一设备日志并发读写。
+    pub sync_busy: Arc<AtomicBool>,
 }
