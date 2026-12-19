@@ -36,6 +36,7 @@ const filter = ref<Filter>("all");
 const sort = ref<"time" | "name" | "size" | "stars" | "quality" | "added">("time");
 const dir = ref<"asc" | "desc">("desc");
 const dupOnly = ref(false);
+const collapseDuplicates = ref(false);
 const tags = ref<TagItem[]>([]);
 const tagFilter = ref<TagItem | null>(null);
 const albums = ref<AlbumItem[]>([]);
@@ -143,6 +144,7 @@ async function refresh() {
       sort: sort.value,
       dir: dir.value,
       dupOnly: dupOnly.value || undefined,
+      collapseDuplicates: collapseDuplicates.value || undefined,
       tagId: tagFilter.value?.id,
       albumId: albumFilter.value?.id,
       limit: 500,
@@ -250,6 +252,14 @@ async function runAnalyze() {
 
 function setFilter(f: Filter) {
   filter.value = f;
+  selection.value = new Set();
+  refresh();
+}
+
+/// 折叠同一素材的多个物理副本：只影响网格显示，不改动任何 media 的决策与标签。
+function toggleCollapseDuplicates() {
+  collapseDuplicates.value = !collapseDuplicates.value;
+  localStorage.setItem("wanflow-collapse-dups", collapseDuplicates.value ? "1" : "0");
   selection.value = new Set();
   refresh();
 }
@@ -585,6 +595,7 @@ const commands = computed<Cmd[]>(() => {
     ...tags.value.map<Cmd>((t) => ({ id: `tag-${t.id}`, group: "整理·标签", label: `只看标签「${t.name}」`, hint: `${t.count} 张`, run: () => setTagFilter(t) })),
     ...(tagFilter.value ? [{ id: "tag-clear", group: "整理·标签", label: "清除标签筛选", run: () => setTagFilter(null) } as Cmd] : []),
     { id: "dup", group: "整理", label: dupOnly.value ? "显示全部（不限重复组）" : "只看重复组", run: () => { dupOnly.value = !dupOnly.value; refresh(); } },
+    { id: "collapse", group: "整理", label: collapseDuplicates.value ? "显示全部副本（不折叠）" : "折叠同一张照片的副本", run: toggleCollapseDuplicates },
     { id: "export", group: "输出", label: "导出精选集…", kbd: "⌘E", hint: sel.length ? `${sel.length} 张选中` : "按范围", run: () => (showExport.value = true) },
     { id: "undo", group: "输出", label: "撤销上一次操作", kbd: "⌘Z", run: undo },
     { id: "redo", group: "输出", label: "重做", kbd: "⇧⌘Z", run: redo },
@@ -604,6 +615,7 @@ onMounted(async () => {
   if (saved === "light" || saved === "dark") theme.value = saved;
   const savedView = localStorage.getItem("wanflow-view");
   if (savedView === "story" || savedView === "grid") view.value = savedView;
+  collapseDuplicates.value = localStorage.getItem("wanflow-collapse-dups") === "1";
   applyTheme();
   // 首屏短暂露出工具条：让它被看见一次，然后自己隐入纸面
   window.setTimeout(() => { if (!topbarTouched) topbarHovered.value = false; }, 1800);
@@ -940,6 +952,16 @@ function topbarLeave() {
           <span class="r">淘汰 <b>{{ stats?.rejects ?? 0 }}</b></span>
           <span>未处理 <b>{{ stats?.unreviewed ?? 0 }}</b></span>
           <span v-if="(stats?.dupGroups ?? 0) > 0">重复组 <b>{{ stats?.dupGroups ?? 0 }}</b></span>
+          <button
+            type="button"
+            class="collapse-toggle"
+            :class="{ on: collapseDuplicates }"
+            :aria-pressed="collapseDuplicates"
+            title="折叠同一张照片的多个物理副本（只影响显示，不改动各副本的决策与标签）"
+            @click="toggleCollapseDuplicates"
+          >
+            <Icon name="layers" :size="12" /> {{ collapseDuplicates ? "已折叠副本" : "折叠副本" }}
+          </button>
           <button v-if="albumFilter" class="tagchip" :aria-label="`清除精选集筛选${albumFilter.name}`" @click="setAlbumFilter(null)">
             <Icon name="layers" :size="12" /> {{ albumFilter.name }} · {{ albumFilter.count }}
             <Icon name="x" :size="11" />

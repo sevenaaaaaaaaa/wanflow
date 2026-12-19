@@ -550,6 +550,9 @@ pub struct ListQuery {
     pub tag_id: Option<i64>,
     /// 只看某本精选集里的照片（v0.3 按相册视图浏览）
     pub album_id: Option<i64>,
+    /// 折叠同一素材的多个副本：每个 asset 只返回一条（默认关闭，行为不变）
+    #[serde(default)]
+    pub collapse_duplicates: Option<bool>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
 }
@@ -630,14 +633,6 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
     }
     let where_sql = where_clauses.join(" AND ");
 
-    let order = match query.sort.as_deref().unwrap_or("added") {
-        "time" => "eff",
-        "name" => "LOWER(m.filename)",
-        "size" => "m.size_bytes",
-        "stars" => "(vs.stars IS NULL), vs.stars",
-        "quality" => "COALESCE(m.quality, -1)",
-        _ => "m.id",
-    };
     let dir_sql = if query.dir.as_deref() == Some("asc") { "ASC" } else { "DESC" };
 
     let base_sql = format!(
@@ -648,18 +643,64 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
          WHERE {where_sql}"
     );
 
-    let total: i64 = conn.query_row(
-        &format!("SELECT COUNT(*) {base_sql}"),
-        [],
-        |r| r.get(0),
-    )?;
+    let collapse = query.collapse_duplicates.unwrap_or(false);
+    let (sql, total) = if collapse {
+        // 折叠视图：先按当前筛选得到 matched（列序与 MEDIA_COLS 一致），
+        // 再按 asset 分组取最早的一条。asset_id 为空的老数据每行自成一组。
+        // 折叠只是显示层开关，不改动任何 media 的决策/标签。
+        let matched = format!("matched AS (SELECT {MEDIA_COLS}, m.asset_id AS asset_id {base_sql})");
+        let total: i64 = conn.query_row(
+            &format!(
+                "WITH {matched} SELECT COUNT(*) FROM (
+                     SELECT 1 FROM matched GROUP BY COALESCE(asset_id, -id)
+                 )"
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let order_outer = match query.sort.as_deref().unwrap_or("added") {
+            "time" => "eff",
+            "name" => "LOWER(filename)",
+            "size" => "size_bytes",
+            "stars" => "(stars IS NULL), stars",
+            "quality" => "COALESCE(quality, -1)",
+            _ => "id",
+        };
+        let sql = format!(
+            "WITH {matched},
+             ranked AS (
+                 SELECT matched.*,
+                        ROW_NUMBER() OVER (PARTITION BY COALESCE(asset_id, -id) ORDER BY id ASC) AS rn
+                 FROM matched
+             )
+             SELECT * FROM ranked WHERE rn = 1
+             ORDER BY {order_outer} {dir_sql}, id {dir_sql}
+             LIMIT ?1 OFFSET ?2"
+        );
+        (sql, total)
+    } else {
+        let order = match query.sort.as_deref().unwrap_or("added") {
+            "time" => "eff",
+            "name" => "LOWER(m.filename)",
+            "size" => "m.size_bytes",
+            "stars" => "(vs.stars IS NULL), vs.stars",
+            "quality" => "COALESCE(m.quality, -1)",
+            _ => "m.id",
+        };
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) {base_sql}"),
+            [],
+            |r| r.get(0),
+        )?;
+        let sql = format!(
+            "SELECT {MEDIA_COLS}
+             {base_sql}
+             ORDER BY {order} {dir_sql}, m.id {dir_sql}
+             LIMIT ?1 OFFSET ?2"
+        );
+        (sql, total)
+    };
 
-    let sql = format!(
-        "SELECT {MEDIA_COLS}
-         {base_sql}
-         ORDER BY {order} {dir_sql}, m.id {dir_sql}
-         LIMIT ?1 OFFSET ?2"
-    );
     let mut stmt = conn.prepare(&sql)?;
     let mut items: Vec<MediaItem> = stmt
         .query_map(
@@ -672,6 +713,78 @@ fn list_media_conn(conn: &Connection, query: &ListQuery) -> rusqlite::Result<Lis
     attach_tags(conn, &mut items)?;
 
     Ok(ListResult { items, total })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarrierItem {
+    pub id: i64,
+    pub asset_id: i64,
+    pub media_id: Option<i64>,
+    pub source_id: Option<i64>,
+    pub source_label: Option<String>,
+    pub source_kind: Option<String>,
+    pub device_id: Option<i64>,
+    pub device_name: Option<String>,
+    pub locator: String,
+    pub locator_kind: String,
+    pub cached_path: Option<String>,
+    pub size_bytes: i64,
+    pub mtime: Option<i64>,
+    pub etag: Option<String>,
+    pub availability: String,
+    pub is_primary: bool,
+    pub batch_id: Option<i64>,
+    pub last_seen_at: Option<i64>,
+    pub media_path: Option<String>,
+}
+
+/// 同一个逻辑素材（asset）的所有物理副本与来源。
+#[tauri::command]
+pub fn asset_carriers(state: State<'_, AppState>, asset_id: i64) -> Result<Vec<CarrierItem>, String> {
+    let conn = lock(&state.db);
+    asset_carriers_conn(&conn, asset_id).map_err(|e| e.to_string())
+}
+
+pub(crate) fn asset_carriers_conn(conn: &Connection, asset_id: i64) -> rusqlite::Result<Vec<CarrierItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.asset_id, c.media_id, c.source_id,
+                s.label, s.kind,
+                COALESCE(c.device_id, s.device_id),
+                d.name,
+                c.locator, c.locator_kind, c.cached_path, c.size_bytes, c.mtime, c.etag,
+                c.availability, c.is_primary, c.batch_id, c.last_seen_at, m.path
+         FROM carriers c
+         LEFT JOIN sources s ON s.id = c.source_id
+         LEFT JOIN devices d ON d.id = COALESCE(c.device_id, s.device_id)
+         LEFT JOIN media m ON m.id = c.media_id
+         WHERE c.asset_id = ?1
+         ORDER BY c.is_primary DESC, c.id ASC",
+    )?;
+    let rows = stmt.query_map([asset_id], |r| {
+        Ok(CarrierItem {
+            id: r.get(0)?,
+            asset_id: r.get(1)?,
+            media_id: r.get(2)?,
+            source_id: r.get(3)?,
+            source_label: r.get(4)?,
+            source_kind: r.get(5)?,
+            device_id: r.get(6)?,
+            device_name: r.get(7)?,
+            locator: r.get(8)?,
+            locator_kind: r.get(9)?,
+            cached_path: r.get(10)?,
+            size_bytes: r.get(11)?,
+            mtime: r.get(12)?,
+            etag: r.get(13)?,
+            availability: r.get(14)?,
+            is_primary: r.get::<_, i64>(15)? != 0,
+            batch_id: r.get(16)?,
+            last_seen_at: r.get(17)?,
+            media_path: r.get(18)?,
+        })
+    })?;
+    rows.collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1862,6 +1975,7 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: None,
+                collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1883,6 +1997,7 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: None,
+                collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1917,6 +2032,7 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: Some(album_id),
+                collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1937,6 +2053,7 @@ mod guard_tests {
                 dup_only: None,
                 tag_id: None,
                 album_id: Some(album_id),
+                collapse_duplicates: None,
                 offset: None,
                 limit: Some(50),
             },
@@ -1944,5 +2061,78 @@ mod guard_tests {
         .unwrap();
         assert_eq!(after.total, 1);
         assert_eq!(after.items[0].id, pick[1]);
+    }
+
+    #[test]
+    fn collapse_duplicates_groups_by_asset_and_asset_carriers_lists_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = seed_conn(&dir);
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM media ORDER BY id").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (1, 'folder', '本机照片', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sources(id, kind, label, created_at) VALUES (2, 'webdav', '网盘', 0)",
+            [],
+        )
+        .unwrap();
+        let asset = crate::asset::upsert_asset(&conn, "same-hash", "image", "").unwrap();
+        conn.execute("UPDATE media SET asset_id = ?1 WHERE id IN (?2, ?3)", rusqlite::params![asset, ids[0], ids[1]])
+            .unwrap();
+        for (source, media, locator) in [(1, ids[0], "/tmp/a.jpg"), (2, ids[1], "dav/a.jpg")] {
+            crate::asset::upsert_carrier(
+                &conn,
+                &crate::asset::CarrierInput {
+                    asset_id: asset,
+                    source_id: Some(source),
+                    media_id: media,
+                    locator,
+                    locator_kind: if source == 1 { "path" } else { "dav_path" },
+                    cached_path: if source == 1 { "/tmp/a.jpg" } else { "" },
+                    size_bytes: 10,
+                    mtime: Some(1),
+                    etag: None,
+                    availability: "local",
+                    device_id: Some(1),
+                    batch_id: None,
+                    meta_json: "{}",
+                },
+            )
+            .unwrap();
+        }
+
+        let collapsed = list_media_conn(
+            &conn,
+            &ListQuery {
+                decision: None,
+                sort: Some("added".into()),
+                dir: Some("asc".into()),
+                dup_only: None,
+                tag_id: None,
+                album_id: None,
+                collapse_duplicates: Some(true),
+                offset: None,
+                limit: Some(50),
+            },
+        )
+        .unwrap();
+        assert_eq!(collapsed.total, 2, "两条同素材 + 一条独立，折叠后应剩 2 条");
+        assert_eq!(collapsed.items.len(), 2);
+        assert_eq!(collapsed.items.iter().filter(|m| m.id == ids[0]).count(), 1);
+        assert_eq!(collapsed.items.iter().filter(|m| m.id == ids[1]).count(), 0);
+        let first = collapsed.items.iter().find(|m| m.id == ids[0]).unwrap();
+        assert_eq!(first.carrier_count, 2);
+
+        let carriers = asset_carriers_conn(&conn, asset).unwrap();
+        assert_eq!(carriers.len(), 2);
+        assert!(carriers[0].is_primary, "主副本应排在最前");
+        assert_eq!(carriers[0].source_label.as_deref(), Some("本机照片"));
+        assert_eq!(carriers[1].source_label.as_deref(), Some("网盘"));
+        assert_eq!(carriers[1].locator, "dav/a.jpg");
     }
 }

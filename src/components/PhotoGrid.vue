@@ -232,7 +232,7 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
         :id="`wf-cell-${c.m.id}`"
         role="option"
         :aria-selected="selection.has(c.m.id)"
-        :aria-label="`${c.m.filename}${c.m.decision ? '，已' + (c.m.decision === 'keep' ? '保留' : c.m.decision === 'reject' ? '淘汰' : '待定') : ''}${c.m.stars ? '，' + c.m.stars + ' 星' : ''}`"
+        :aria-label="`${c.m.filename}${c.m.decision ? '，已' + (c.m.decision === 'keep' ? '保留' : c.m.decision === 'reject' ? '淘汰' : '待定') : ''}${c.m.stars ? '，' + c.m.stars + ' 星' : ''}${c.m.carrierCount > 1 ? '，同一张有 ' + c.m.carrierCount + ' 个副本' : ''}`"
         tabindex="-1"
         @click="cellClick(c.idx, c.m, $event)"
       >
@@ -245,6 +245,14 @@ defineExpose({ focusFirst: () => moveFocus(0, false) });
           </span>
           <span v-if="c.m.stars" class="state stars">★{{ c.m.stars }}</span>
           <span v-if="c.m.kind === 'video'" class="state">视频</span>
+          <button
+            v-if="c.m.carrierCount > 1"
+            type="button"
+            class="state copies"
+            tabindex="-1"
+            :title="`同一张有 ${c.m.carrierCount} 个副本，点击查看来源`"
+            @click.stop="emit('open', c.idx)"
+          >×{{ c.m.carrierCount }} 副本</button>
         </div>
 
         <div class="cell-bl">

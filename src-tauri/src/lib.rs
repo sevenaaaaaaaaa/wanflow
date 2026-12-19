@@ -87,6 +87,7 @@ pub fn run() {
             commands::get_scan_status,
             commands::cancel_task,
             commands::list_media,
+            commands::asset_carriers,
             commands::stats,
             commands::set_decision,
             commands::develop_page,

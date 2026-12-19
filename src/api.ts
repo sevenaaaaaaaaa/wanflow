@@ -38,6 +38,28 @@ export interface ListResult {
   total: number;
 }
 
+export interface CarrierItem {
+  id: number;
+  assetId: number;
+  mediaId: number | null;
+  sourceId: number | null;
+  sourceLabel: string | null;
+  sourceKind: string | null;
+  deviceId: number | null;
+  deviceName: string | null;
+  locator: string;
+  locatorKind: string;
+  cachedPath: string | null;
+  sizeBytes: number;
+  mtime: number | null;
+  etag: string | null;
+  availability: string;
+  isPrimary: boolean;
+  batchId: number | null;
+  lastSeenAt: number | null;
+  mediaPath: string | null;
+}
+
 export interface RebuildScenesStats {
   scenes: number;
   images: number;
@@ -451,9 +473,11 @@ export const api = {
     dupOnly?: boolean;
     tagId?: number;
     albumId?: number;
+    collapseDuplicates?: boolean;
     offset?: number;
     limit?: number;
   }) => invoke<ListResult>("list_media", { query }),
+  assetCarriers: (assetId: number) => invoke<CarrierItem[]>("asset_carriers", { assetId }),
   stats: () => invoke<Stats>("stats"),
   rebuildScenes: () => invoke<RebuildScenesStats>("rebuild_scenes"),
   setDecision: (ids: number[], decision: string | null, stars: number | null) =>

@@ -5,6 +5,45 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— 1B 真机冒烟 + v0.3.1 1C 资产视图最小可用
+
+**做到哪**：先 `npm run tauri dev` 在真实应用里冒烟 1B，再完成 `docs/PLAN-v0.3.1-asset-pool.md` 的 1C：
+- `commands.rs`：
+  - `ListQuery` 新增 `collapse_duplicates`（默认 false，老调用/老行为不变）；折叠时先按现有筛选构造 `matched`（保留 `MEDIA_COLS` 列序，追加 `asset_id`），按 `COALESCE(asset_id, -id)` 分组取 `id` 最小的一条，`total` 为分组数；`asset_id` 为空的老数据每行自成一组。
+  - 新增 `asset_carriers(asset_id)` 命令（`CarrierItem`：asset/media/source/label/kind/device/name/locator/locator_kind/cached_path/size/mtime/etag/availability/is_primary/batch/last_seen_at/media_path），主副本优先排序；`lib.rs` 注册。
+  - 单测 `collapse_duplicates_groups_by_asset_and_asset_carriers_lists_sources`。
+- 前端：
+  - `src/api.ts`：`CarrierItem`、`listMedia(...collapseDuplicates)`、`assetCarriers`。
+  - `App.vue`：网格 Dock 新增「折叠副本 / 已折叠副本」开关（写 `localStorage` `wanflow-collapse-dups`，切换清空选区并重查；命令面板同步加一条）；只影响显示，不改副本决策/标签。
+  - `PhotoGrid.vue`：`carrierCount > 1` 时左上角显示「×N 副本」按钮（点击进灯箱看来源），aria-label 带「同一张有 N 个副本」。
+  - `Lightbox.vue`：详情栏显示「同一张有 N 个副本」按钮，点击展开副本面板：主副本标记、来源名/类型、设备、大小、可用性、locator；明确提示「决策、标签与精选集仍按单条记录保存」；切换照片自动关闭。
+  - `styles.css`：新增样式全部走 token（Dock 开关、网格副本角标、灯箱副本面板、≤640 面板内缩），无硬编码颜色。
+- 文档：STATE / 本段。
+
+**1B 真机冒烟（macOS dev app，真实窗口）**：
+- 启动 `npm run tauri dev`，窗口正常渲染新导入弹窗/来源管理。
+- 在原生目录选择器验证时落到了默认 `~/Documents`（只读索引，未改任何原文件），导入 300 张：`sources=1, batches=1, media=300, assets=262, carriers=300`，每个 asset 恰有 1 条 primary（共 262），38 条重复副本共享 asset。
+- 来源管理页显示「本地文件夹 / Documents / 300 张 / 本机（macOS）/ 含元数据 / 本地引用 / 上次同步」；点「重新同步」后 `sources=1, batches=2`（第 2 批 inserted=0, unchanged=300），media/assets/carriers 数量不变，验证 source 复用。
+- 1C 冒烟：网格开启折叠后灯箱计数从 300 变为 262（重复的 `496dabb20a2d0fe8.png` 被折叠）；卡片/灯箱显示「同一张有 2 个副本」；副本面板列出主副本与第二条副本（含来源、设备、大小、路径）。
+- 冒烟产生的缓存（只包含本次创建的 DB/缩略图）已整体移到 `/tmp/wanflow-1b-smoke/`，`~/Library/Caches/com.wanflow.app/` 已恢复为仅 `models/`；折叠开关已复位为关。
+
+**为什么停**：1C 按设计稿完成并自测通过；跨副本合并决策/标签/相册按设计不做（需单列 dry-run 方案）。未做真实家庭照片库验收。
+
+**下一个动作**：用真实家庭照片跑一遍导入/重扫/折叠/副本面板，确认后决定 v0.3.1 发版或进入第 2 步（Photos 完整元数据、人物筛选接入 ListQuery、项目容器、WebDAV 远端引用式）。
+
+**验证**：
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml   # 112 passed / 0 failed / 2 ignored
+npm run typecheck && npm run lint && npm run build
+git diff --name-only | grep '\.vue$' | xargs grep -nE '#[0-9a-fA-F]{3,8}\b|\brgba?\(' || echo "✓ 本次改动无硬编码颜色"
+```
+
+**回滚**：`git revert <本轮提交>`（纯代码；不改库表/原图；折叠字段默认关闭，回滚后恢复旧网格行为）。
+
+**未提交的改动**：无（仅未跟踪 `.mimosa/`，勿动）。
+
+---
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 1B SourceProvider 抽象与导入收口
 
 **做到哪**：按 `docs/PLAN-v0.3.1-asset-pool.md` 完成 1B，现有导入行为保持等价并增强元数据与素材池关联：
