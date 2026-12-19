@@ -1552,9 +1552,12 @@ mod tests {
         fs::create_dir_all(&cache).unwrap();
         let live = cache.join("wanflow.db");
 
-        // 建一个在用库，并写入一条只存在于 WAL 里的数据（不 checkpoint）
-        let conn = {
-            let c = crate::db::init(&live).unwrap();
+        // 先在临时目录造一个 WAL 里有未 checkpoint 提交的库，再整组复制到 cache。
+        // Windows 上打开中的文件不能被 rename / 替换，所以不能在 cache 里留着活动连接；
+        // 复制后关闭源连接（只会 checkpoint 源文件），cache 里的副本保持 WAL 原样。
+        let src_live = dir.path().join("src-live.db");
+        {
+            let c = crate::db::init(&src_live).unwrap();
             c.execute_batch("PRAGMA wal_autocheckpoint=0;").unwrap();
             c.execute(
                 "INSERT INTO media(path, filename, ext, kind, size_bytes, mtime, content_hash,
@@ -1563,10 +1566,15 @@ mod tests {
                 [],
             )
             .unwrap();
-            c
-        };
-        // 故意不 drop（drop 会 checkpoint 并删掉 WAL）
-        std::mem::forget(conn);
+            fs::copy(&src_live, &live).unwrap();
+            let src_wal = PathBuf::from(format!("{}-wal", src_live.display()));
+            assert!(src_wal.exists(), "前提：WAL 应存在");
+            fs::copy(&src_wal, cache.join("wanflow.db-wal")).unwrap();
+            let src_shm = PathBuf::from(format!("{}-shm", src_live.display()));
+            if src_shm.exists() {
+                fs::copy(&src_shm, cache.join("wanflow.db-shm")).unwrap();
+            }
+        }
         assert!(cache.join("wanflow.db-wal").exists(), "前提：WAL 应存在");
 
         // 造一个待替换库
