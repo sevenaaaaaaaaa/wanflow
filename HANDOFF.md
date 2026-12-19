@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 1A 数据模型与迁移
+
+**做到哪**：按 `docs/PLAN-v0.3.1-asset-pool.md` 完成 1A（纯后端、零行为变化）：
+- `src-tauri/src/db.rs`：新增 `devices` / `import_batches` / `assets` / `carriers` / `schema_migrations` 表；`media` 追加 `asset_id` / `batch_id` / `device_id` / `camera_make` / `camera_model` / `software` / `exif_offset_min` / `gps_lat` / `gps_lon`；`sources` 追加 `fingerprint` / `capabilities` / `cursor` / `device_id` / `timezone_hint` / `meta_json`；新增索引与唯一 fingerprint 部分索引；`init` 末尾调用 `migrations::run`。
+- `src-tauri/src/migrations.rs`（新）：`asset_pool_v1`。已有 media 的库先 `wal_checkpoint(TRUNCATE)` + `VACUUM INTO '<db>.bak-assetpool-<ts>'`，再单事务回填：默认设备、按 `content_hash` 建 asset（空 hash 用 `legacy:<media.id>`）、`media.asset_id`、每 media 一条 carrier（同 asset 最小 media.id 为 primary）、旧重复来源只给最早一条写 fingerprint、写迁移记录。幂等。
+- 单测 3 个：旧库回填且保留 media/verdict 数据与 id、重复打开不重跑不重复备份、fresh DB 不备份且记录迁移、fingerprint 归一化。
+
+**为什么停**：1A 完成并自测通过；未开始 1B。
+
+**下一个动作**：1B —— 新增 `source/`（`SourceProvider` + folder/photos/webdav provider）、`meta.rs` EXIF 抽取、`scanner` 写 asset/carrier/batch/device、`list_sources` 暴露新字段。
+
+**别踩**：
+- 只对单个文件跑 `rustfmt`，**不要直接 `rustfmt src/lib.rs`**：会沿 `mod` 递归格式化整个 crate（本次已回退误改的 16 个文件）。
+- 迁移备份使用 `VACUUM INTO`，不能绑参数，路径单引号要双写转义。
+- 本机 `~/Library/Caches/com.wanflow.app/` 目前只有 `models/`，没有真实 `wanflow.db`；之前误用 `sqlite3` 在该路径创建过 0 字节空库，已删除，未产生用户数据。
+
+**验证方式**：
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml   # 99 passed / 0 failed / 2 ignored
+npm run typecheck && npm run lint && npm run build
+```
+
+**提交范围**：`src-tauri/src/db.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/migrations.rs`、`STATE.md`、`HANDOFF.md`。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 统一素材池设计稿
 
 **做到哪**：新增 `docs/PLAN-v0.3.1-asset-pool.md`，把路线图第 1 步拆成可落地的设计：`assets/carriers/devices/import_batches` + `sources/media` 追加列、`asset_pool_v1` 迁移与备份、`SourceProvider` 抽象、Photos/WebDAV 元数据、分期 1A/1B/1C、代码改动清单、测试与回滚。

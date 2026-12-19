@@ -4,7 +4,7 @@ use std::path::Path;
 /// 旁车数据库：一切决策/修正只写这里，原图永不改动。
 /// 决策与时间修正都是"事件"，undo = 把事件组标记为 undone，状态查询自动忽略。
 pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
-    let conn = Connection::open(db_path)?;
+    let mut conn = Connection::open(db_path)?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     // 扫描线程与 UI 线程各自持有连接，写写并发时等锁而不是报错
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -147,9 +147,72 @@ pub fn init(db_path: &Path) -> Result<Connection, rusqlite::Error> {
             JOIN actions a2 ON a2.id = o2.action_id AND a2.undone = 0
             WHERE o2.tag_id = o.tag_id AND o2.media_id = o.media_id
           );
+
+        -- v0.3.1 统一素材池：设备 / 导入批次 / 逻辑素材 / 物理副本
+        CREATE TABLE IF NOT EXISTS devices(
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            owner_person_id INTEGER REFERENCES persons(id),
+            platform TEXT,
+            timezone TEXT,
+            clock_offset_sec INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            last_seen_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS import_batches(
+            id INTEGER PRIMARY KEY,
+            source_id INTEGER NOT NULL REFERENCES sources(id),
+            device_id INTEGER REFERENCES devices(id),
+            kind TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            finished_at INTEGER,
+            inserted INTEGER NOT NULL DEFAULT 0,
+            unchanged INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0,
+            cursor_before TEXT,
+            cursor_after TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS assets(
+            id INTEGER PRIMARY KEY,
+            content_hash TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            phash TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS carriers(
+            id INTEGER PRIMARY KEY,
+            asset_id INTEGER NOT NULL REFERENCES assets(id),
+            source_id INTEGER REFERENCES sources(id),
+            media_id INTEGER REFERENCES media(id),
+            locator TEXT NOT NULL,
+            locator_kind TEXT NOT NULL,
+            cached_path TEXT,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            mtime INTEGER,
+            etag TEXT,
+            availability TEXT NOT NULL DEFAULT 'local',
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            device_id INTEGER REFERENCES devices(id),
+            batch_id INTEGER REFERENCES import_batches(id),
+            last_seen_at INTEGER,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            UNIQUE(source_id, locator)
+        );
+        CREATE INDEX IF NOT EXISTS idx_carriers_asset ON carriers(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_carriers_media ON carriers(media_id);
+        CREATE INDEX IF NOT EXISTS idx_carriers_source ON carriers(source_id);
+
+        CREATE TABLE IF NOT EXISTS schema_migrations(
+            name TEXT PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        );
     ",
     )?;
     ensure_columns(&conn)?;
+    crate::migrations::run(&mut conn, db_path)?;
     Ok(conn)
 }
 
@@ -177,9 +240,37 @@ fn ensure_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
         ("scene_group", "ALTER TABLE media ADD COLUMN scene_group INTEGER"),
         ("aesthetic", "ALTER TABLE media ADD COLUMN aesthetic REAL"),
         ("quality_model", "ALTER TABLE media ADD COLUMN quality_model TEXT"),
+        // v0.3.1 素材池
+        ("asset_id", "ALTER TABLE media ADD COLUMN asset_id INTEGER"),
+        ("batch_id", "ALTER TABLE media ADD COLUMN batch_id INTEGER"),
+        ("device_id", "ALTER TABLE media ADD COLUMN device_id INTEGER"),
+        ("camera_make", "ALTER TABLE media ADD COLUMN camera_make TEXT"),
+        ("camera_model", "ALTER TABLE media ADD COLUMN camera_model TEXT"),
+        ("software", "ALTER TABLE media ADD COLUMN software TEXT"),
+        ("exif_offset_min", "ALTER TABLE media ADD COLUMN exif_offset_min INTEGER"),
+        ("gps_lat", "ALTER TABLE media ADD COLUMN gps_lat REAL"),
+        ("gps_lon", "ALTER TABLE media ADD COLUMN gps_lon REAL"),
     ];
     for (name, sql) in alters {
         if !cols.contains(*name) {
+            conn.execute(sql, [])?;
+        }
+    }
+    let source_cols: std::collections::HashSet<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(sources)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        rows.flatten().collect()
+    };
+    let source_alters: &[(&str, &str)] = &[
+        ("fingerprint", "ALTER TABLE sources ADD COLUMN fingerprint TEXT"),
+        ("capabilities", "ALTER TABLE sources ADD COLUMN capabilities TEXT NOT NULL DEFAULT 'list,reference'"),
+        ("cursor", "ALTER TABLE sources ADD COLUMN cursor TEXT"),
+        ("device_id", "ALTER TABLE sources ADD COLUMN device_id INTEGER"),
+        ("timezone_hint", "ALTER TABLE sources ADD COLUMN timezone_hint TEXT"),
+        ("meta_json", "ALTER TABLE sources ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'"),
+    ];
+    for (name, sql) in source_alters {
+        if !source_cols.contains(*name) {
             conn.execute(sql, [])?;
         }
     }
@@ -193,6 +284,19 @@ fn ensure_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
     )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_media_scene ON media(scene_group)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_asset ON media(asset_id)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_batch ON media(batch_id)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_fingerprint
+         ON sources(fingerprint) WHERE fingerprint IS NOT NULL",
         [],
     )?;
     Ok(())

@@ -6,6 +6,7 @@ pub mod export;
 pub mod faces;
 mod family;
 mod chat;
+pub mod migrations;
 pub mod phash;
 mod quality;
 pub mod quality_onnx;

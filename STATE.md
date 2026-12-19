@@ -9,6 +9,8 @@
 
 **v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
 
+**v0.3.1 进行中（未发版）**：设计稿 `docs/PLAN-v0.3.1-asset-pool.md` 已提交（`1dc8900`）；**1A 统一素材池数据模型与迁移已完成**（`db.rs` 新增 `devices`/`import_batches`/`assets`/`carriers`/`schema_migrations` 表与 `sources`/`media` 追加列；`migrations.rs` 实现 `asset_pool_v1`：迁移前 `VACUUM INTO` 备份、按 `content_hash` 回填 asset、每 media 一条 carrier、旧重复来源只给最早一条写 fingerprint、幂等）。`cargo test` 99 passed / 0 failed / 2 ignored；`typecheck` / `lint` / `build` 通过。下一步 1B（SourceProvider 抽象与导入收口）。
+
 **v0.2.8（2026-11-23）· 可用性清理第三波**：智能面板结果可直接「加入选区」（语义搜索 / 智能精选 / 对话选片 / 精选集详情四处）；历史抽屉逐条撤销（新增 `undo_to`：点哪条撤到哪条之前，点已撤销的重做到那条），并修掉「智能初筛」撤销后建议不回 pending 的真 bug；网格 Shift+方向键 / Shift+点击 / Esc 改成区间替换（能缩能清），补 `role=listbox` + `aria-activedescendant`，P/X/U/星级有选区时作用于整个选区。`cargo test` 88 passed / 0 failed / 2 ignored；dmg `WanFlow_0.2.8_aarch64.dmg` 17.17 MiB。
 
 **v0.2.7（2026-11-23）· 收尾五项**：导入写入失败单独计数（回执写「N 张没能入库」，不再冒充未变化）；导出清单写失败/被改坏会提示（避免重复复制）；Esc 补齐整库包与家人面板；搜索结果可点开看大图；旧库备份只留最近 3 份、孤立缩略图（>24h 且无引用）自动清理。`cargo test` 85 passed / 0 failed / 2 ignored。
@@ -29,7 +31,7 @@
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
-| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿已落盘 `docs/PLAN-v0.3.1-asset-pool.md`，待确认后按 1A→1B→1C 实施 | 等用户点头开始写代码 | Claude Code（2026-12-19） |
+| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿 `1dc8900`；**1A 数据模型与迁移已完成**（`db.rs` + `migrations.rs`，迁移前备份、回填 asset/carrier、旧重复来源 fingerprint），`cargo test` 99 passed | 下一步 1B（SourceProvider 抽象与导入收口）；1A 尚未提交 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
 | 入口与上手引导 | 3ab32be 已提交，等用户试用反馈 | 首次运行 tour 在真实库（无 `?empty`）下是否还会被已有 localStorage 跳过 | DSH / lead |
 | 故事线视觉语言 | d5e19d2 相纸/暗房版已提交，等用户试用 | 截图用的是 DEV SVG 样片；真实照片下纸面白平衡、照片密度、颗粒强度还要再校 | DSH / lead |
