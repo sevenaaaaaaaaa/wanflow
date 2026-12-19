@@ -17,6 +17,7 @@ import SmartPanel from "./components/SmartPanel.vue";
 import FamilyPanel from "./components/FamilyPanel.vue";
 import AlbumModal from "./components/AlbumModal.vue";
 import ProjectModal from "./components/ProjectModal.vue";
+import DeviceTimeModal from "./components/DeviceTimeModal.vue";
 import TagModal from "./components/TagModal.vue";
 import Arena from "./components/Arena.vue";
 import ExportModal from "./components/ExportModal.vue";
@@ -100,6 +101,7 @@ const showFamily = ref(false);
 const showWanpack = ref<null | "pack" | "restore">(null);
 const showAlbum = ref(false);
 const showProject = ref(false);
+const deviceTimeId = ref<number | null>(null);
 const showTag = ref(false);
 const suggestions = ref<SuggestionItem[]>([]);
 const arenaGroup = ref<number | null>(null);
@@ -599,6 +601,7 @@ function closeTop() {
   if (showWanpack.value) return (showWanpack.value = null);
   if (showFamily.value) return (showFamily.value = false);
   if (showSmart.value) return (showSmart.value = false);
+  if (deviceTimeId.value !== null) return (deviceTimeId.value = null);
   if (showExport.value) return (showExport.value = false);
   if (showTimeModal.value) return (showTimeModal.value = false);
   if (showAlbum.value) return (showAlbum.value = false);
@@ -652,7 +655,8 @@ function onKey(e: KeyboardEvent) {
   const anyOverlay =
     paletteOpen.value || dupGroup.value !== null || arenaGroup.value !== null ||
     showSuggestions.value || showSmart.value || showImport.value || showExport.value ||
-    showTimeModal.value || showAlbum.value || showProject.value || showTag.value || showHistory.value || showWanpack.value !== null;
+    showTimeModal.value || showAlbum.value || showProject.value || deviceTimeId.value !== null ||
+    showTag.value || showHistory.value || showWanpack.value !== null;
 
   if (e.key === "/" && !inLightbox && !anyOverlay) {
     e.preventDefault();
@@ -1272,6 +1276,16 @@ function topbarLeave() {
       @started="() => { showImport = false; pollScan(); }"
       @browse-source="browseSource"
       @browse-device="browseDevice"
+      @device-time="(id: number) => (deviceTimeId = id)"
+    />
+
+    <!-- 按设备时钟偏移校时 -->
+    <DeviceTimeModal
+      v-if="deviceTimeId !== null"
+      :device-id="deviceTimeId"
+      @close="deviceTimeId = null"
+      @applied="async (label) => { deviceTimeId = null; showToast(label); await refresh(); }"
+      @saved="(label: string) => { deviceTimeId = null; showToast(label); }"
     />
 
     <!-- 智能初筛 -->

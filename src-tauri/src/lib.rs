@@ -3,6 +3,7 @@ pub mod asset;
 pub mod clip;
 pub mod commands;
 pub mod db;
+mod device_time;
 pub mod export;
 pub mod faces;
 mod family;
@@ -88,6 +89,9 @@ pub fn run() {
             commands::set_device_name,
             commands::set_device_owner,
             commands::set_source_device,
+            device_time::set_device_clock_offset,
+            device_time::device_time_preview,
+            device_time::device_time_apply,
             commands::get_scan_status,
             commands::cancel_task,
             commands::list_media,

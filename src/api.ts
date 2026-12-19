@@ -119,6 +119,16 @@ export interface TimeDiffRow {
   note: string | null;
 }
 
+export interface DeviceTimePreview {
+  deviceId: number;
+  deviceName: string;
+  offsetSec: number;
+  total: number;
+  changed: number;
+  skipped: number;
+  rows: TimeDiffRow[];
+}
+
 export interface BatchTimeSpec {
   ids: number[];
   mode: "offset" | "reparse" | "anchor";
@@ -522,6 +532,12 @@ export const api = {
   history: (limit?: number) => invoke<HistoryEntry[]>("history", { limit }),
   batchTimePreview: (spec: BatchTimeSpec) => invoke<TimeDiffRow[]>("batch_time_preview", { spec }),
   batchTimeApply: (spec: BatchTimeSpec) => invoke<string>("batch_time_apply", { spec }),
+  setDeviceClockOffset: (id: number, offsetSec: number) =>
+    invoke<void>("set_device_clock_offset", { id, offsetSec }),
+  deviceTimePreview: (deviceId: number, offsetSec: number) =>
+    invoke<DeviceTimePreview>("device_time_preview", { deviceId, offsetSec }),
+  deviceTimeApply: (deviceId: number, offsetSec: number) =>
+    invoke<string>("device_time_apply", { deviceId, offsetSec }),
   dupMembers: (group: number) => invoke<MediaItem[]>("dup_members", { group }),
   burstMembers: (group: number) => invoke<MediaItem[]>("burst_members", { group }),
   analyzeAll: () => invoke<void>("analyze_all"),

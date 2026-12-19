@@ -9,7 +9,13 @@ import Icon from "./Icon.vue";
 const props = withDefaults(defineProps<{ initialTab?: "folder" | "photos" | "webdav" | "qq" | "manage" }>(), {
   initialTab: "folder",
 });
-const emit = defineEmits<{ close: []; started: []; browseSource: [source: { id: number; label: string }]; browseDevice: [device: { id: number; name: string }] }>();
+const emit = defineEmits<{
+  close: [];
+  started: [];
+  browseSource: [source: { id: number; label: string }];
+  browseDevice: [device: { id: number; name: string }];
+  deviceTime: [deviceId: number];
+}>();
 
 const tab = ref(props.initialTab);
 const sources = ref<SourceItem[]>([]);
@@ -32,6 +38,16 @@ const KIND_LABEL: Record<string, string> = {
   webdav: "网盘",
   qq: "QQ·微信",
 };
+
+function fmtOffset(sec: number): string {
+  const sign = sec >= 0 ? "+" : "-";
+  const abs = Math.abs(sec);
+  const h = Math.floor(abs / 3600);
+  const m = Math.floor((abs % 3600) / 60);
+  if (h && m) return `${sign}${h}时${m}分`;
+  if (h) return `${sign}${h}时`;
+  return `${sign}${m}分`;
+}
 
 const CAP_LABEL: Record<string, string> = {
   reference: "本地引用",
@@ -299,6 +315,12 @@ defineExpose({ refreshSources, fail });
                 <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}</option>
               </select>
               <span class="hint" v-if="d.platform">{{ d.platform }}</span>
+              <span v-if="d.clockOffsetSec" class="hint" :title="`已保存时钟偏差：${d.clockOffsetSec} 秒`">偏差 {{ fmtOffset(d.clockOffsetSec) }}</span>
+              <button
+                style="padding: var(--sp-4) var(--sp-10)"
+                title="按这台设备的时钟偏差批量校时（先预览，可撤销）"
+                @click="emit('deviceTime', d.id)"
+              >校时</button>
               <button
                 style="padding: var(--sp-4) var(--sp-10)"
                 title="在网格里只看这台设备的照片"

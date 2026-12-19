@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 3 批：按设备时钟偏移校时
+
+**做到哪**：
+- 新增 `src-tauri/src/device_time.rs`（`lib.rs` 注册命令，无 schema 变更，复用 `devices.clock_offset_sec`）：
+  - `set_device_clock_offset(id, offset_sec)`：保存设备时钟偏差（±30 天上限），不改照片；
+  - `device_time_preview(device_id, offset_sec)`：dry-run 返回 `DeviceTimePreview`（device/offset/total/changed/skipped/rows），按 `media.device_id` 或 `carriers.device_id` 找设备关联照片；已有生效时间修正的跳过、修正后超出 1980–2100 的跳过；否则 `new = old - offset_sec`；
+  - `device_time_apply(device_id, offset_sec)`：事务内重算预览、写一条 `actions(kind='device_time')` 与逐张 `time_overrides`，同步保存设备偏差；无变化时拒绝而不是叠加；
+  - 单测 2 条：`preview_skips_existing_override_and_apply_is_undoable`、`preview_zero_offset_and_carrier_association_and_limits`（含撤销后恢复、副本设备关联、边界与非法输入）。
+- 前端：
+  - `src/api.ts`：`DeviceTimePreview`、`setDeviceClockOffset`、`deviceTimePreview`、`deviceTimeApply`。
+  - `src/components/DeviceTimeModal.vue`：读取设备当前偏差并回填小时/分钟；支持预览、应用（显示将修正 N 张）、只保存偏差；表格展示当前/新时间、来源与说明；修改输入会清空旧预览；全 token 色与线框图标。
+  - `src/components/ImportModal.vue`：设备行显示已保存偏差 chip（`+1时30分` 样式）和「校时」按钮，emit `deviceTime`。
+  - `src/App.vue`：挂载 `DeviceTimeModal`、纳入 Esc 关闭栈与 anyOverlay；应用后 toast + 刷新列表；`ImportModal @device-time` 接上。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**118 passed / 0 failed / 2 ignored**。
+- 本次改动 `.vue` 硬编码颜色检查：`✓ 本次改动无硬编码颜色`。
+- 未做真机 UI 点测。
+
+**回滚**：`git revert <本次提交 sha>`（无 schema 改动；回滚后已应用的时间修正仍在库里且仍可在旧版本里通过撤销/历史处理）。
+
+**为什么停**：按设备校时闭环与测试完成；下一步可真机验收，再推进 Photos 完整元数据 / WebDAV/NAS 远端引用式或时间证据诊断。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 2 批：项目 / 智能项目容器
 
 **做到哪**：
