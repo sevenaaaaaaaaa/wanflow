@@ -77,6 +77,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::app_platform,
             commands::import_folder,
             commands::import_photos_library,
             commands::import_photos_library_at,

@@ -640,6 +640,7 @@ export const api = {
   exportApply: (opts: ExportOptions) => invoke<void>("export_apply", { opts }),
   exportStatus: () => invoke<ScanStatus>("export_status"),
   // 检查更新：匿名调 GitHub Releases API（仓库公开；限流/断网时给出原因）
+  appPlatform: () => invoke<string>("app_platform"),
   checkUpdate: async (): Promise<UpdateCheckResult> => {
     const current = __APP_VERSION__;
     try {
@@ -656,10 +657,22 @@ export const api = {
         assets?: { name: string; browser_download_url: string }[];
       };
       const latest = (rel.tag_name ?? "").replace(/^v/, "") || null;
-      const url =
-        rel.assets?.find((a) => a.name.endsWith(".dmg"))?.browser_download_url ??
-        rel.html_url ??
-        null;
+      const assets = rel.assets ?? [];
+      const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+      const wanted = /Windows/i.test(ua)
+        ? [/\.exe$/i, /\.msi$/i]
+        : /Mac/i.test(ua)
+          ? [/\.dmg$/i]
+          : [/\.AppImage$/i, /\.deb$/i];
+      let url: string | null = null;
+      for (const re of wanted) {
+        const hit = assets.find((a) => re.test(a.name));
+        if (hit) {
+          url = hit.browser_download_url;
+          break;
+        }
+      }
+      url ??= rel.html_url ?? null;
       return { current, latest, newer: !!latest && cmpSemver(latest, current) > 0, url, error: null };
     } catch (e) {
       return { current, latest: null, newer: false, url: null, error: e instanceof Error ? e.message : String(e) };

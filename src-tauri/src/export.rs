@@ -820,8 +820,7 @@ mod tests {
     fn layout_paths_group_by_month() {
         let root = Path::new("/tmp/out");
         let p = layout_dir(root, "month", 1_696_464_000, "精选");
-        let s = p.to_string_lossy();
-        assert!(s.ends_with("/2023/10"), "got {s}");
+        assert!(p.ends_with(Path::new("2023").join("10")), "got {}", p.display());
     }
 
     #[test]
@@ -1044,6 +1043,7 @@ mod tests {
     }
 
 
+    #[cfg(unix)]
     #[test]
     fn manifest_write_failure_is_reported() {
         use std::os::unix::fs::PermissionsExt;

@@ -31,7 +31,10 @@ pub fn default_library_path() -> PathBuf {
 }
 
 fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 const CAPS: &[Capability] = &[
@@ -73,6 +76,12 @@ impl SourceProvider for PhotosProvider {
     }
 
     fn test(&self) -> Result<(), String> {
+        if !cfg!(target_os = "macos") {
+            return Err(
+                "照片图库直接读取仅支持 macOS；Windows 请用「本地文件夹」导入 iCloud 客户端同步到本地的照片目录"
+                    .into(),
+            );
+        }
         if self.originals.is_dir() {
             Ok(())
         } else if self.library == default_library_path() {

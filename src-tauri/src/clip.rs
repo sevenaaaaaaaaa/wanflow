@@ -50,14 +50,42 @@ pub fn shared() -> Result<std::sync::Arc<Mutex<Clip>>, String> {
 pub fn models_dir() -> Result<PathBuf, String> {
     let base = match std::env::var("WANFLOW_MODELS_DIR") {
         Ok(d) => PathBuf::from(d),
-        Err(_) => {
-            let home = std::env::var("HOME").map_err(|_| "无 HOME".to_string())?;
-            PathBuf::from(home)
-                .join("Library/Caches/com.wanflow.app/models")
-        }
+        Err(_) => default_models_dir()?,
     };
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     Ok(base)
+}
+
+/// 与 Tauri 的 app_cache_dir 对齐：macOS 用 Library/Caches，Windows 用
+/// LOCALAPPDATA，Linux 用 XDG_CACHE_HOME（缺省 ~/.cache）。
+fn default_models_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").ok_or("无 HOME")?;
+        Ok(PathBuf::from(home).join("Library/Caches/com.wanflow.app/models"))
+    }
+    #[cfg(windows)]
+    {
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(|home| PathBuf::from(home).join("AppData").join("Local"))
+            })
+            .ok_or("无 LOCALAPPDATA")?;
+        Ok(local.join("com.wanflow.app").join("models"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let cache = std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join(".cache"))
+            })
+            .ok_or("无 XDG_CACHE_HOME / HOME")?;
+        Ok(cache.join("com.wanflow.app").join("models"))
+    }
 }
 
 /// 模型是否已就绪（供 UI 判断要不要先下载）

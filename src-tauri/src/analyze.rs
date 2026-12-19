@@ -100,7 +100,7 @@ fn score_pass(
 }
 
 fn short_name(p: &str) -> String {
-    p.rsplit('/').next().unwrap_or(p).to_string()
+    p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
 }
 
 const BURST_WINDOW_SECS: i64 = 5;
@@ -357,6 +357,7 @@ mod tests {
     #[test]
     fn short_name_works() {
         assert_eq!(short_name("/a/b/c.jpg"), "c.jpg");
+        assert_eq!(short_name("C:\\a\\b\\c.jpg"), "c.jpg");
         assert_eq!(short_name("c.jpg"), "c.jpg");
     }
 

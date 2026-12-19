@@ -18,6 +18,9 @@ const emit = defineEmits<{
 }>();
 
 const tab = ref(props.initialTab);
+const isMac = ref(
+  typeof navigator !== "undefined" ? /Mac/i.test(navigator.userAgent) : true,
+);
 const sources = ref<SourceItem[]>([]);
 const devices = ref<DeviceItem[]>([]);
 const members = ref<FamilyMember[]>([]);
@@ -67,6 +70,7 @@ async function refreshDevices() {
   devices.value = await api.listDevices();
 }
 onMounted(() => {
+  api.appPlatform().then((p) => (isMac.value = p === "macos")).catch(() => {});
   void refreshSources();
   void refreshDevices();
   api.familyMembers().then((v) => (members.value = v)).catch(() => {});
@@ -84,7 +88,7 @@ async function pickFolder(kind: "folder" | "qq") {
     title: kind === "qq" ? "选择 QQ/微信导出目录" : "选择照片文件夹",
   });
   if (!dirPath) return;
-  const name = String(dirPath).split("/").filter(Boolean).pop() ?? String(dirPath);
+  const name = String(dirPath).split(/[\\/]/).filter(Boolean).pop() ?? String(dirPath);
   try {
     busy.value = true;
     await api.importFolder(String(dirPath), kind, name);
@@ -112,7 +116,7 @@ async function pickPhotosLibrary() {
     title: "选择照片图库（.photoslibrary）",
   });
   if (!dirPath) return;
-  photoLibrary.value = String(dirPath).replace(/\/+$/, "");
+  photoLibrary.value = String(dirPath).replace(/[\\/]+$/, "");
 }
 
 async function importDav() {
@@ -239,7 +243,7 @@ defineExpose({ refreshSources, fail });
       <div class="body">
         <div class="import-tabs">
           <button :class="{ on: tab === 'folder' }" @click="tab = 'folder'"><Icon name="folder" :size="14" /> 本地文件夹</button>
-          <button :class="{ on: tab === 'photos' }" @click="tab = 'photos'"><Icon name="image" :size="14" /> 照片图库</button>
+          <button :class="{ on: tab === 'photos' }" @click="tab = 'photos'"><Icon name="image" :size="14" /> 照片图库{{ isMac ? "" : "（仅 macOS）" }}</button>
           <button :class="{ on: tab === 'webdav' }" @click="tab = 'webdav'"><Icon name="cloud" :size="14" /> 网盘 WebDAV</button>
           <button :class="{ on: tab === 'qq' }" @click="tab = 'qq'"><Icon name="chat" :size="14" /> QQ·微信</button>
           <button :class="{ on: tab === 'manage' }" @click="tab = 'manage'"><Icon name="layers" :size="14" /> 来源 ({{ sources.length }})</button>
@@ -256,20 +260,29 @@ defineExpose({ refreshSources, fail });
         </div>
 
         <div v-else-if="tab === 'photos'" class="import-pane">
-          <p class="import-desc">
-            直接读取 macOS 照片图库中的<b>原片</b>（引用式，不复制不修改）。<br />
-            iCloud 未下载到本地的照片会自动跳过，之后可重新导入。
-          </p>
-          <div class="form-row">
-            <label>图库</label>
-            <input v-model="photoLibrary" placeholder="默认：~/Pictures/Photos Library.photoslibrary" style="flex: 1" />
-            <button :disabled="busy" @click="pickPhotosLibrary">选择图库…</button>
-            <button v-if="photoLibrary" :disabled="busy" @click="photoLibrary = ''">用默认</button>
-          </div>
-          <button class="primary" :disabled="busy" @click="importPhotos">导入照片图库</button>
-          <p class="hint" style="margin-top: var(--sp-10)">
-            安装过 osxphotos 则能保留原始文件名；未安装也能导入（用 EXIF 时间，无需任何依赖）。
-          </p>
+          <template v-if="isMac">
+            <p class="import-desc">
+              直接读取 macOS 照片图库中的<b>原片</b>（引用式，不复制不修改）。<br />
+              iCloud 未下载到本地的照片会自动跳过，之后可重新导入。
+            </p>
+            <div class="form-row">
+              <label>图库</label>
+              <input v-model="photoLibrary" placeholder="默认：~/Pictures/Photos Library.photoslibrary" style="flex: 1" />
+              <button :disabled="busy" @click="pickPhotosLibrary">选择图库…</button>
+              <button v-if="photoLibrary" :disabled="busy" @click="photoLibrary = ''">用默认</button>
+            </div>
+            <button class="primary" :disabled="busy" @click="importPhotos">导入照片图库</button>
+            <p class="hint" style="margin-top: var(--sp-10)">
+              安装过 osxphotos 则能保留原始文件名；未安装也能导入（用 EXIF 时间，无需任何依赖）。
+            </p>
+          </template>
+          <template v-else>
+            <p class="import-desc">
+              直接读取系统「照片」图库目前仅支持 macOS。<br />
+              Windows 上请先用 iCloud 照片客户端把原片同步到本地，再用「本地文件夹」选择该目录；WanFlow 只读索引，不移动、不修改原图。
+            </p>
+            <button class="primary" disabled>照片图库仅 macOS 可用</button>
+          </template>
         </div>
 
         <div v-else-if="tab === 'webdav'" class="import-pane">

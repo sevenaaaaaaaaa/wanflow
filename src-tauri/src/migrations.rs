@@ -229,10 +229,11 @@ fn canonical_or_trimmed(raw: &str) -> String {
 }
 
 fn trim_trailing_slash(s: &str) -> String {
-    if s == "/" {
-        "/".to_string()
+    // 保留 POSIX 根目录 / 与 Windows 盘符根目录（如 C:\），其余去掉尾部分隔符。
+    if s == "/" || (s.len() == 3 && s.as_bytes()[1] == b':' && matches!(s.as_bytes()[2], b'/' | b'\\')) {
+        s.to_string()
     } else {
-        s.trim_end_matches('/').to_string()
+        s.trim_end_matches(['/', '\\']).to_string()
     }
 }
 

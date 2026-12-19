@@ -58,7 +58,7 @@ const currentText = computed(() => {
   const c = (props.current || "").trim();
   if (!c) return "";
   // 只看文件名，别把整条路径糊在卡片上
-  const base = c.split("/").pop() || c;
+  const base = c.split(/[\\/]/).pop() || c;
   return base.length > 42 ? base.slice(0, 39) + "…" : base;
 });
 </script>

@@ -63,7 +63,7 @@ const pct = computed(() =>
 
 function relDest(row: { dest: string }) {
   const root = plan.value?.destDir ?? "";
-  return row.dest.startsWith(root) ? row.dest.slice(root.length).replace(/^\//, "") : row.dest;
+  return row.dest.startsWith(root) ? row.dest.slice(root.length).replace(/^[\\/]/, "") : row.dest;
 }
 
 async function pickDir() {

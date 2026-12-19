@@ -759,7 +759,7 @@ fn remap_one(path: &str, map: &[Remap]) -> Option<String> {
         if rest.is_empty() {
             return Some(m.to.clone());
         }
-        return Some(format!("{}/{}", m.to.trim_end_matches('/'), rest));
+        return Some(format!("{}/{}", m.to.trim_end_matches(['/', '\\']), rest));
     }
     None
 }

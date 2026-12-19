@@ -93,6 +93,12 @@ pub fn import_folder(
     Ok(())
 }
 
+/// 当前运行平台（macos / windows / linux），前端据此隐藏或提示平台专属入口。
+#[tauri::command]
+pub fn app_platform() -> &'static str {
+    std::env::consts::OS
+}
+
 /// macOS 照片图库导入（默认路径）
 #[tauri::command]
 pub fn import_photos_library(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
