@@ -201,7 +201,7 @@ pub fn source_fingerprint(
     remote_path: Option<&str>,
 ) -> String {
     match kind {
-        "folder" | "qq" | "photos" => {
+        "folder" | "qq" | "photos" | "mobile" => {
             let raw = root_path.unwrap_or("").trim();
             format!("{kind}:{}", canonical_or_trimmed(raw))
         }

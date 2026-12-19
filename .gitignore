@@ -1,7 +1,10 @@
 node_modules/
 dist/
 src-tauri/target/
-src-tauri/gen/
+# 生成的原生工程里只有源码需要入库，构建产物由各子目录 .gitignore 排除
+src-tauri/gen/*
+!src-tauri/gen/android/
+!src-tauri/gen/apple/
 .DS_Store
 *.log
 

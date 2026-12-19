@@ -372,7 +372,7 @@ export interface AgentSelectResult {
 
 export interface SourceItem {
   id: number;
-  kind: "folder" | "photos" | "webdav" | "qq";
+  kind: "folder" | "photos" | "webdav" | "qq" | "mobile";
   label: string;
   rootPath: string | null;
   url: string | null;
@@ -529,6 +529,7 @@ export const api = {
   restartApp: () => invoke<void>("restart_app"),
   importFolder: (path: string, kind: "folder" | "qq", label: string) =>
     invoke<void>("import_folder", { path, kind, label }),
+  importMobileMedia: (paths: string[]) => invoke<void>("import_mobile_media", { paths }),
   importPhotosLibrary: (libraryPath?: string) =>
     libraryPath
       ? invoke<void>("import_photos_library_at", { libraryPath })
@@ -641,6 +642,8 @@ export const api = {
   exportStatus: () => invoke<ScanStatus>("export_status"),
   // 检查更新：匿名调 GitHub Releases API（仓库公开；限流/断网时给出原因）
   appPlatform: () => invoke<string>("app_platform"),
+  /** 移动端顶栏延伸到状态栏下方，主题切换时同步系统栏图标明暗 */
+  setSystemBars: (dark: boolean) => invoke<void>("set_system_bars", { dark }),
   checkUpdate: async (): Promise<UpdateCheckResult> => {
     const current = __APP_VERSION__;
     try {
@@ -659,11 +662,14 @@ export const api = {
       const latest = (rel.tag_name ?? "").replace(/^v/, "") || null;
       const assets = rel.assets ?? [];
       const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-      const wanted = /Windows/i.test(ua)
-        ? [/\.exe$/i, /\.msi$/i]
-        : /Mac/i.test(ua)
-          ? [/\.dmg$/i]
-          : [/\.AppImage$/i, /\.deb$/i];
+      const mobile = /iPhone|iPad|iPod|Android/i.test(ua);
+      const wanted = mobile
+        ? []
+        : /Windows/i.test(ua)
+          ? [/\.exe$/i, /\.msi$/i]
+          : /Mac/i.test(ua)
+            ? [/\.dmg$/i]
+            : [/\.AppImage$/i, /\.deb$/i];
       let url: string | null = null;
       for (const re of wanted) {
         const hit = assets.find((a) => re.test(a.name));

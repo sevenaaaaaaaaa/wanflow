@@ -31,6 +31,7 @@ const previewing = ref(false);
 const running = ref(false);
 const progress = ref<ScanStatus>({ running: false, phase: "", done: 0, total: 0, current: "" });
 const error = ref("");
+const isMobile = ref(false);
 let unlisteners: (() => void)[] = [];
 
 const TEMPLATES: { label: string; tpl: string }[] = [
@@ -67,10 +68,18 @@ function relDest(row: { dest: string }) {
 }
 
 async function pickDir() {
-  const picked = await open({ directory: true, title: "选择导出到哪个文件夹（原图不会被改动）" });
-  if (!picked) return;
-  destDir.value = String(picked);
-  plan.value = null;
+  if (isMobile.value) {
+    error.value = "手机端暂不支持选择导出目录，导出请在桌面端完成。";
+    return;
+  }
+  try {
+    const picked = await open({ directory: true, title: "选择导出到哪个文件夹（原图不会被改动）" });
+    if (!picked) return;
+    destDir.value = String(picked);
+    plan.value = null;
+  } catch (e) {
+    error.value = errText(e);
+  }
 }
 
 function pickStrip(v: boolean) {
@@ -114,6 +123,7 @@ async function apply() {
 }
 
 onMounted(async () => {
+  isMobile.value = await api.appPlatform().then(p => p === "ios" || p === "android").catch(() => false);
   albums.value = await api.listAlbums();
   if (albums.value.length > 0) albumId.value = albums.value[0].id;
   unlisteners = await Promise.all([
@@ -144,6 +154,9 @@ onUnmounted(() => unlisteners.forEach(u => u()));
         <button :disabled="running" @click="$emit('close')">✕</button>
       </header>
       <div class="body">
+        <p v-if="isMobile" class="hint" style="margin-bottom: var(--sp-12)">
+          导出精选集需要选择本机目录，目前仅桌面端可用；手机端可以先完成挑选与精选集整理。
+        </p>
         <div class="form-row">
           <label>导出范围</label>
           <label><input type="radio" value="album" v-model="scope" @change="invalidate" /> 精选集</label>

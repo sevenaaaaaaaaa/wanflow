@@ -31,6 +31,13 @@ function toSelection(items: { id: number }[]) {
 
 const status = ref<AiStatus | null>(null);
 const qModel = ref<QualityModelStatus | null>(null);
+const isMobile = ref(false);
+onMounted(() => {
+  api
+    .appPlatform()
+    .then((p) => (isMobile.value = p === "ios" || p === "android"))
+    .catch(() => {});
+});
 const qBusy = ref(false);
 const busy = ref(false);
 const progressMsg = ref("");
@@ -119,24 +126,32 @@ async function downloadQualityModel() {
 }
 
 async function importQualityModel() {
-  const picked = await open({
-    title: "选择本地 ONNX 质量模型（NIMA / MUSIQ 等）",
-    filters: [{ name: "ONNX 模型", extensions: ["onnx"] }],
-    multiple: false,
-    directory: false,
-  });
-  if (!picked) return;
-  qBusy.value = true;
-  error.value = "";
-  progressMsg.value = "正在校验并导入本地 ONNX 质量模型…";
+  if (isMobile.value) {
+    error.value = "导入本地 ONNX 模型需要读取本机文件路径，目前仅桌面端可用；可直接下载官方模型。";
+    return;
+  }
   try {
-    qModel.value = await api.qualityModelImport(String(picked));
-    progressMsg.value = "本地 ONNX 质量模型已导入，点顶栏「质量分析」即可融合重评";
+    const picked = await open({
+      title: "选择本地 ONNX 质量模型（NIMA / MUSIQ 等）",
+      filters: [{ name: "ONNX 模型", extensions: ["onnx"] }],
+      multiple: false,
+      directory: false,
+    });
+    if (!picked) return;
+    qBusy.value = true;
+    error.value = "";
+    progressMsg.value = "正在校验并导入本地 ONNX 质量模型…";
+    try {
+      qModel.value = await api.qualityModelImport(String(picked));
+      progressMsg.value = "本地 ONNX 质量模型已导入，点顶栏「质量分析」即可融合重评";
+    } catch (e) {
+      error.value = errText(e);
+      progressMsg.value = "";
+    } finally {
+      qBusy.value = false;
+    }
   } catch (e) {
     error.value = errText(e);
-    progressMsg.value = "";
-  } finally {
-    qBusy.value = false;
   }
 }
 

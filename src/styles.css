@@ -549,6 +549,7 @@ kbd {
   animation: fade var(--dur-2) var(--ease-out);
 }
 .lb-main { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.lb-close { display: none; }
 .lb-main img, .lb-main video {
   max-width: 94%; max-height: 94%;
   border-radius: var(--r-sm);
@@ -866,4 +867,158 @@ kbd {
 @media (max-width: 640px) {
   .subbar { padding: var(--sp-6) var(--sp-10); }
   .lb-copies { left: var(--sp-8); right: var(--sp-8); width: auto; }
+}
+
+/* ── 移动端（iOS / Android WebView） ───────────────────────
+   平台类挂在 <html> 上：Teleport 到 body 的弹窗也能命中。
+   只做布局/触控适配，颜色仍全部来自 token。 */
+html.is-mobile-platform body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.is-mobile-platform .topbar-hot { display: none; }
+html.is-mobile-platform .topbar {
+  position: sticky;
+  top: 0;
+  height: auto;
+  min-height: calc(var(--chrome-h) + env(safe-area-inset-top));
+  padding: calc(env(safe-area-inset-top) + var(--sp-8)) var(--sp-10) var(--sp-8);
+  gap: var(--sp-6);
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+html.is-mobile-platform .topbar .brand { font-size: var(--fs-4); margin-right: 0; }
+html.is-mobile-platform .topbar .chip,
+html.is-mobile-platform .topbar .filter-seg,
+html.is-mobile-platform .topbar .grid-opt,
+html.is-mobile-platform .topbar .sort-select,
+html.is-mobile-platform .topbar .dir-btn,
+html.is-mobile-platform .topbar .help-btn,
+html.is-mobile-platform .topbar .ghost { display: none; }
+html.is-mobile-platform .topbar .spacer { flex: 1; }
+html.is-mobile-platform .topbar .seg button { height: 32px; padding: 0 var(--sp-10); }
+html.is-mobile-platform .topbar .icon-btn { width: 36px; height: 36px; }
+html.is-mobile-platform .topbar button.primary.icon-only { height: 36px; padding: 0 var(--sp-12); }
+html.is-mobile-platform .mobile-filter {
+  height: 32px;
+  max-width: 96px;
+  padding: 0 var(--sp-8);
+}
+
+html.is-mobile-platform .dock {
+  height: auto;
+  min-height: 52px;
+  margin: 0;
+  padding: var(--sp-6) var(--sp-10) calc(env(safe-area-inset-bottom) + var(--sp-6));
+  border-radius: 0;
+  gap: var(--sp-8);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html.is-mobile-platform .dock::-webkit-scrollbar { display: none; }
+html.is-mobile-platform .dock .stats {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: var(--sp-2);
+  scrollbar-width: none;
+}
+html.is-mobile-platform .actionbar {
+  overflow-x: auto;
+  padding-bottom: var(--sp-2);
+  scrollbar-width: none;
+}
+html.is-mobile-platform .actionbar > * {
+  flex: none;
+  white-space: nowrap;
+}
+html.is-mobile-platform .actionbar::-webkit-scrollbar,
+html.is-mobile-platform .dock .stats::-webkit-scrollbar { display: none; }
+html.is-mobile-platform .dock .look,
+html.is-mobile-platform .dock .cmdbtn { display: none; }
+
+html.is-mobile-platform .grid-scroll { padding: var(--sp-10) var(--sp-10) var(--sp-18); }
+html.is-mobile-platform .subbar { padding: var(--sp-6) var(--sp-10); }
+
+html.is-mobile-platform .undo-toast {
+  bottom: calc(env(safe-area-inset-bottom) + 68px);
+  max-width: calc(100vw - var(--sp-24));
+}
+
+html.is-mobile-platform .task-card {
+  left: var(--sp-10);
+  right: var(--sp-10);
+  bottom: calc(env(safe-area-inset-bottom) + 68px);
+  width: auto;
+}
+
+html.is-mobile-platform .modal-mask { align-items: flex-end; }
+html.is-mobile-platform .modal,
+html.is-mobile-platform .sheet-modal {
+  width: 100% !important;
+  max-width: 100%;
+  max-height: 92dvh;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+html.is-mobile-platform .modal header { padding: var(--sp-12) var(--sp-14); }
+html.is-mobile-platform .modal .body { padding: var(--sp-12) var(--sp-14) var(--sp-20); }
+html.is-mobile-platform .form-row { gap: var(--sp-8); }
+html.is-mobile-platform .form-row label { min-width: 72px; }
+
+html.is-mobile-platform .dup-panel {
+  width: 100% !important;
+  top: env(safe-area-inset-top);
+  left: 0;
+  right: 0;
+  border-left: none;
+}
+
+html.is-mobile-platform kbd { display: none; }
+html.is-mobile-platform .lightbox { padding-top: env(safe-area-inset-top); }
+html.is-mobile-platform .lb-close {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + var(--sp-8));
+  right: var(--sp-10);
+  z-index: 3;
+  width: 38px;
+  height: 38px;
+  border: 0.5px solid var(--glass-border);
+  border-radius: var(--r-pill);
+  background: var(--glass);
+  color: var(--text-1);
+}
+html.is-mobile-platform .lb-bar .ghost { display: none; }
+html.is-mobile-platform .lb-main img,
+html.is-mobile-platform .lb-main video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  border: none;
+}
+html.is-mobile-platform .lb-nav { width: 44px; height: 44px; opacity: .9; }
+html.is-mobile-platform .lb-nav.prev { left: var(--sp-8); }
+html.is-mobile-platform .lb-nav.next { right: var(--sp-8); }
+html.is-mobile-platform .lb-bar {
+  padding: var(--sp-10) var(--sp-12) calc(env(safe-area-inset-bottom) + var(--sp-10));
+  gap: var(--sp-6);
+}
+html.is-mobile-platform .lb-meta { flex-basis: 100%; line-height: 1.7; }
+
+html.is-mobile-platform .story .slot-swap { opacity: 1; transform: none; }
+html.is-mobile-platform .story .frame { width: 104px; height: 76px; }
+html.is-mobile-platform .story .stage { padding: var(--sp-10) var(--sp-10) var(--sp-8); }
+html.is-mobile-platform .story .spread { width: 100%; min-width: 0; }
+
+@media (pointer: coarse) {
+  .cell .quick { opacity: 1; transform: none; }
+  .cell .quick .cellbtn { width: 30px; height: 30px; }
+  .cell .meta,
+  .cell .score { opacity: 1; }
+  .slot:hover .slot-swap { opacity: 1; transform: none; }
 }

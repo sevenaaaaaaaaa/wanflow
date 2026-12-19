@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
+import { exit as exitApp, onBackButtonPress } from "@tauri-apps/api/app";
 import {
   api, fmtBytes, type AlbumItem, type MediaItem, type ScanStatus, type Stats, type HistoryEntry, type SuggestionItem, type TagItem,
   type ProjectItem, type ProjectQuery, type PhotosMetaFacets,
@@ -113,6 +114,8 @@ const arenaGroup = ref<number | null>(null);
 const showExport = ref(false);
 const importTab = ref<"folder" | "photos" | "webdav" | "qq" | "manage">("folder");
 const storyRef = ref<{ startTour: () => void } | null>(null);
+const platform = ref("");
+const isMobile = ref(false);
 
 // —— 命令面板 ——
 const paletteOpen = ref(false);
@@ -131,6 +134,7 @@ const theme = ref<"dark" | "light">("light");
 function applyTheme() {
   document.documentElement.dataset.theme = theme.value;
   localStorage.setItem("wanflow-theme", theme.value);
+  api.setSystemBars(theme.value === "dark").catch(() => {});
 }
 function toggleTheme() {
   theme.value = theme.value === "dark" ? "light" : "dark";
@@ -594,8 +598,13 @@ async function checkForUpdates() {
       showToast(`检查更新失败：${r.error}`);
     } else if (r.newer) {
       if (r.url) {
-        try { await navigator.clipboard.writeText(r.url); } catch { /* 剪贴板不可用则只提示 */ }
-        showToast(`发现新版本 v${r.latest}（当前 v${r.current}），下载地址已复制到剪贴板`);
+        let copied = false;
+        try { await navigator.clipboard.writeText(r.url); copied = true; } catch { /* 剪贴板不可用则只提示 */ }
+        showToast(
+          isMobile.value
+            ? `发现新版本 v${r.latest}（当前 v${r.current}），${copied ? "下载页面已复制到剪贴板" : "请到 GitHub Release 下载新版"}`
+            : `发现新版本 v${r.latest}（当前 v${r.current}），${copied ? "下载地址已复制到剪贴板" : "请到 GitHub Release 下载新版"}`,
+        );
       } else {
         showToast(`发现新版本 v${r.latest}（当前 v${r.current}）`);
       }
@@ -642,24 +651,25 @@ function onSmartSelect(ids: number[]) {
   announce(`已加入选区 ${ids.length} 张（当前共 ${selection.value.size} 张）`);
 }
 
-function closeTop() {
-  if (paletteOpen.value) return (paletteOpen.value = false);
-  if (lightboxIdx.value !== null) return (lightboxIdx.value = null);
-  if (dupGroup.value !== null) return (dupGroup.value = null);
-  if (arenaGroup.value !== null) return (arenaGroup.value = null);
-  if (showSuggestions.value) return (showSuggestions.value = false);
-  if (showWanpack.value) return (showWanpack.value = null);
-  if (showFamily.value) return (showFamily.value = false);
-  if (showSmart.value) return (showSmart.value = false);
-  if (deviceTimeId.value !== null) return (deviceTimeId.value = null);
-  if (showExport.value) return (showExport.value = false);
-  if (showTimeModal.value) return (showTimeModal.value = false);
-  if (showAlbum.value) return (showAlbum.value = false);
-  if (showProject.value) return (showProject.value = false);
-  if (showTag.value) return (showTag.value = false);
-  if (showHistory.value) return (showHistory.value = false);
-  if (showImport.value) return (showImport.value = false);
-  if (selection.value.size > 0) return clearSelection();
+function closeTop(): boolean {
+  if (paletteOpen.value) { paletteOpen.value = false; return true; }
+  if (lightboxIdx.value !== null) { lightboxIdx.value = null; return true; }
+  if (dupGroup.value !== null) { dupGroup.value = null; return true; }
+  if (arenaGroup.value !== null) { arenaGroup.value = null; return true; }
+  if (showSuggestions.value) { showSuggestions.value = false; return true; }
+  if (showWanpack.value) { showWanpack.value = null; return true; }
+  if (showFamily.value) { showFamily.value = false; return true; }
+  if (showSmart.value) { showSmart.value = false; return true; }
+  if (deviceTimeId.value !== null) { deviceTimeId.value = null; return true; }
+  if (showExport.value) { showExport.value = false; return true; }
+  if (showTimeModal.value) { showTimeModal.value = false; return true; }
+  if (showAlbum.value) { showAlbum.value = false; return true; }
+  if (showProject.value) { showProject.value = false; return true; }
+  if (showTag.value) { showTag.value = false; return true; }
+  if (showHistory.value) { showHistory.value = false; return true; }
+  if (showImport.value) { showImport.value = false; return true; }
+  if (selection.value.size > 0) { clearSelection(); return true; }
+  return false;
 }
 
 function onKey(e: KeyboardEvent) {
@@ -769,7 +779,10 @@ const commands = computed<Cmd[]>(() => {
     { id: "undo", group: "输出", label: "撤销上一次操作", kbd: "⌘Z", run: undo },
     { id: "redo", group: "输出", label: "重做", kbd: "⇧⌘Z", run: redo },
     { id: "history", group: "输出", label: "操作历史…", run: openHistory },
-    { id: "theme", group: "界面", label: theme.value === "dark" ? "切到亮色" : "切到暗色", run: toggleTheme },
+    // iOS 暂未接原生状态栏样式桥，暗色会让顶部系统图标看不清，先不在 iOS 暴露切换
+    ...(platform.value === "ios"
+      ? []
+      : [{ id: "theme", group: "界面", label: theme.value === "dark" ? "切到亮色" : "切到暗色", run: toggleTheme } as Cmd]),
     { id: "tour", group: "视图", label: "30 秒上手：一天一页", kbd: "?", run: startTour },
     { id: "view-story", group: "视图", label: "故事线：一天一页，定量显影", kbd: "⌘1", run: () => setView("story") },
     { id: "view-grid", group: "视图", label: "网格：逐张浏览", kbd: "⌘2", run: () => setView("grid") },
@@ -796,6 +809,30 @@ onMounted(async () => {
     })
     .catch(() => {});
 
+  api
+    .appPlatform()
+    .then(async (p) => {
+      platform.value = p;
+      isMobile.value = p === "ios" || p === "android";
+      document.documentElement.classList.toggle("is-mobile-platform", isMobile.value);
+      if (p === "android") {
+        // Android 返回键：先关弹层/大图/选区 → 回到故事线 → 再按才退出
+        try {
+          const listener = await onBackButtonPress(async () => {
+            if (closeTop()) return;
+            if (view.value === "grid") {
+              setView("story");
+              return;
+            }
+            await exitApp(0);
+          });
+          unlisteners.push(() => listener.unregister());
+        } catch {
+          // 忽略：旧系统或非 Android 环境没有返回键监听
+        }
+      }
+    })
+    .catch(() => {});
   document.addEventListener("keydown", onKey);
   try {
     unlisteners = await Promise.all([
@@ -861,6 +898,7 @@ onMounted(async () => {
   if (s.running) { scan.value = s; pollScan(); }
 });
 onUnmounted(() => {
+  document.documentElement.classList.remove("is-mobile-platform");
   if (topbarTimer) window.clearTimeout(topbarTimer);
   document.removeEventListener("keydown", onKey);
   unlisteners.forEach((u) => u());
@@ -880,7 +918,7 @@ const topbarHovered = ref(true);
 let topbarTimer: number | null = null;
 let topbarTouched = false;
 const topbarBusy = computed(() => scan.value.running || analyze.value.running || progressPct.value > 0);
-const topbarShown = computed(() => topbarHovered.value || topbarBusy.value || view.value === "grid");
+const topbarShown = computed(() => isMobile.value || topbarHovered.value || topbarBusy.value || view.value === "grid");
 function topbarEnter() {
   topbarTouched = true;
   if (topbarTimer) { window.clearTimeout(topbarTimer); topbarTimer = null; }
@@ -894,7 +932,7 @@ function topbarLeave() {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'is-mobile': isMobile }" :data-platform="platform">
     <!-- 顶栏：默认隐入纸面；鼠标碰到顶边 / 切网格 / 任务进行时浮出 -->
     <div class="topbar-hot" v-if="hasLibrary || scan.running" @mouseenter="topbarEnter"></div>
     <div
@@ -912,7 +950,7 @@ function topbarLeave() {
         <button :class="{ on: view === 'grid' }" @click="setView('grid')">网格</button>
       </div>
 
-      <div class="seg" v-if="view === 'grid'" role="tablist" aria-label="筛选">
+      <div class="seg filter-seg" v-if="view === 'grid'" role="tablist" aria-label="筛选">
         <button
           v-for="f in FILTERS"
           :key="f.key"
@@ -923,14 +961,17 @@ function topbarLeave() {
 
       <span class="spacer"></span>
 
-      <label v-if="view === 'grid'" class="hint" style="display: flex; align-items: center; gap: var(--sp-6)">
+      <label v-if="view === 'grid' && !isMobile" class="hint grid-opt" style="display: flex; align-items: center; gap: var(--sp-6)">
         <input type="checkbox" v-model="dupOnly" @change="refresh" /> 仅重复组
       </label>
-      <label v-if="view === 'grid'" class="hint" style="display: flex; align-items: center; gap: var(--sp-6)">
+      <label v-if="view === 'grid' && !isMobile" class="hint grid-opt" style="display: flex; align-items: center; gap: var(--sp-6)">
         <input type="checkbox" v-model="favoriteOnly" @change="refresh" /> 仅图库收藏
       </label>
 
-      <select v-if="view === 'grid'" v-model="sort" @change="refresh" aria-label="排序">
+      <select v-if="view === 'grid' && isMobile" class="mobile-filter" :value="filter" aria-label="筛选" @change="setFilter(($event.target as HTMLSelectElement).value as Filter)">
+        <option v-for="f in FILTERS" :key="f.key" :value="f.key">{{ f.label }}</option>
+      </select>
+      <select v-if="view === 'grid' && !isMobile" class="sort-select" v-model="sort" @change="refresh" aria-label="排序">
         <option value="time">拍摄时间</option>
         <option value="added">导入顺序</option>
         <option value="name">文件名</option>
@@ -940,13 +981,13 @@ function topbarLeave() {
       </select>
       <button
         v-if="view === 'grid'"
-        class="icon-btn"
+        class="icon-btn dir-btn"
         :title="dir === 'asc' ? '正序（点击切倒序）' : '倒序（点击切正序）'"
         @click="dir = dir === 'asc' ? 'desc' : 'asc'; refresh()"
       >
         <Icon :name="dir === 'asc' ? 'arrowUp' : 'arrowDown'" /></button>
 
-      <button class="icon-btn" title="怎么用（?）" aria-label="使用引导" @click="startTour">
+      <button class="icon-btn help-btn" title="怎么用（?）" aria-label="使用引导" @click="startTour">
         <Icon name="help" />
       </button>
       <button class="ghost icon-only" aria-label="质量分析" @click="runAnalyze" :disabled="analyze.running" :title="analyze.running ? '质量分析进行中…' : '质量分析（逐个分析全库）'">

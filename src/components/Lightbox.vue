@@ -28,6 +28,7 @@ const KIND_LABEL: Record<string, string> = {
   qq: "QQ·微信",
   photos: "照片图库",
   webdav: "网盘",
+  mobile: "手机相册",
 };
 const AVAIL_LABEL: Record<string, string> = {
   local: "本地可用",
@@ -130,6 +131,9 @@ async function toggleCopies() {
 
 <template>
   <div class="lightbox" @mousedown.self="$emit('close')">
+    <button class="lb-close" aria-label="关闭大图" title="关闭" @click="$emit('close')">
+      <Icon name="x" :size="16" />
+    </button>
     <div class="lb-main">
       <button class="lb-nav prev" @click="$emit('prev')" :disabled="pos <= 1" title="上一张 ←">‹</button>
       <video v-if="item.kind === 'video'" :src="src" controls autoplay />

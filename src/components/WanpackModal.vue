@@ -20,10 +20,15 @@ const emit = defineEmits<{ close: []; done: [msg: string] }>();
 
 const busy = ref(false);
 const error = ref("");
+const isMobile = ref(false);
 // 打包/恢复现在跑在后台线程，界面靠事件报「现在做到哪一步」
 const stage = ref("");
 let unlistenStage: (() => void) | null = null;
 onMounted(() => {
+  api
+    .appPlatform()
+    .then((p) => (isMobile.value = p === "ios" || p === "android"))
+    .catch(() => {});
   listen<string>("wanpack://progress", (e) => (stage.value = e.payload))
     .then((u) => (unlistenStage = u))
     .catch(() => {});
@@ -74,6 +79,10 @@ function statsLine(s: WanpackStats): string {
 
 async function pickDest() {
   error.value = "";
+  if (isMobile.value) {
+    error.value = "整库包需要选择本机文件位置，目前仅桌面端可用。";
+    return;
+  }
   const picked = await save({
     title: "整库包保存到哪",
     defaultPath: "wanflow-" + stamp() + ".wanpack",
@@ -123,6 +132,10 @@ async function runPack() {
 
 async function pickPack() {
   error.value = "";
+  if (isMobile.value) {
+    error.value = "整库包需要选择本机文件，目前仅桌面端可用。";
+    return;
+  }
   const picked = await open({
     title: "选择 .wanpack 整库包",
     filters: [{ name: "WanFlow 整库包", extensions: ["wanpack"] }],
@@ -149,6 +162,10 @@ async function pickPack() {
 }
 
 async function pickMediaDest() {
+  if (isMobile.value) {
+    error.value = "解包原片需要选择文件夹，目前仅桌面端可用。";
+    return;
+  }
   const picked = await open({ directory: true, title: "把包里的原片解包到哪个文件夹" });
   if (!picked) return;
   mediaDest.value = String(picked);
@@ -175,6 +192,10 @@ async function previewRestore() {
 }
 
 async function pickDestDb() {
+  if (isMobile.value) {
+    error.value = "恢复库文件需要选择保存位置，目前仅桌面端可用。";
+    return;
+  }
   const picked = await save({
     title: "恢复出的库存到哪（当前库不会动）",
     defaultPath: destDb.value || "wanflow-restored.db",
@@ -185,6 +206,10 @@ async function pickDestDb() {
 }
 
 async function pickRoot(id: number) {
+  if (isMobile.value) {
+    error.value = "映射照片目录需要选择文件夹，目前仅桌面端可用。";
+    return;
+  }
   const picked = await open({ directory: true, title: "这些照片现在放在哪" });
   if (!picked) return;
   mapped.value = { ...mapped.value, [id]: String(picked) };
@@ -239,6 +264,9 @@ async function restartNow() {
         <button :disabled="busy" @click="$emit('close')">✕</button>
       </header>
       <div class="body">
+        <p v-if="isMobile" class="wp-note">
+          整库包需要读写本机文件位置，目前仅桌面端可用；手机端可以正常导入相册并完成挑选。
+        </p>
         <template v-if="mode === 'pack'">
           <p class="wp-note">
             把整个库打成一个 .wanpack 文件：标签、精选集、时间修正、撤销历史都在里面。

@@ -41,12 +41,21 @@ fn make_import_progress(
             ("photos", ImportStage::List) => "导入图库",
             ("photos", ImportStage::Materialize) => "导入图库",
             ("photos", ImportStage::Process) => "导入图库",
+            ("mobile", _) => "导入手机相册",
             _ => "扫描中",
         };
-        let _ = app.emit(
-            "scan://progress",
-            ScanStatus { running: true, phase: phase.into(), done, total, current: current.into() },
-        );
+        let status = ScanStatus {
+            running: true,
+            phase: phase.into(),
+            done,
+            total,
+            current: current.into(),
+        };
+        let _ = app.emit("scan://progress", &status);
+        // 前端轮询 get_scan_status：状态同步写入共享状态，导入进度条才不会一直停在「准备中」。
+        if let Some(state) = app.try_state::<AppState>() {
+            *lock(&state.scan) = status;
+        }
     }
 }
 
@@ -93,10 +102,66 @@ pub fn import_folder(
     Ok(())
 }
 
-/// 当前运行平台（macos / windows / linux），前端据此隐藏或提示平台专属入口。
+/// 移动端系统相册选择器返回的临时路径 / content URI：
+/// 复制到 App 私有导入区后走统一的文件夹 Provider 扫描入库。
+#[tauri::command]
+pub fn import_mobile_media(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("没有选择照片或视频".into());
+    }
+    guard_scan(&state)?;
+    let cache = state.cache_dir.clone();
+    let cancel = state.cancel_scan.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        let cache2 = cache.clone();
+        let run = move |conn: &mut Connection| -> Result<ScanSummary, String> {
+            let staged = crate::mobile::stage_picked(&app2, &cache2, &paths)?;
+            if staged.copied == 0 {
+                return Err(if staged.failed > 0 {
+                    format!("所选 {} 个文件都没能复制，请重试", staged.failed)
+                } else {
+                    "没有可导入的照片或视频".into()
+                });
+            }
+            let provider = source::folder::FolderProvider::new(
+                "mobile",
+                staged.batch_dir.clone(),
+                staged.label.clone(),
+            )?;
+            let progress = make_import_progress(app2, "mobile".into());
+            let should_stop = || cancel.load(Ordering::Relaxed);
+            source::import_from_source(
+                conn,
+                &cache2,
+                &provider,
+                ImportOptions {
+                    source_id: None,
+                    label: Some(staged.label.clone()),
+                    progress: &progress,
+                    should_stop: &should_stop,
+                },
+            )
+        };
+        with_scan_conn(app, cache, run);
+    });
+    Ok(())
+}
+
+/// 当前运行平台（macos / windows / linux / ios / android），前端据此隐藏或提示平台专属入口。
 #[tauri::command]
 pub fn app_platform() -> &'static str {
     std::env::consts::OS
+}
+
+/// 同步系统状态栏/导航栏图标明暗（目前 Android 生效，其他平台为空操作）。
+#[tauri::command]
+pub async fn set_system_bars(app: AppHandle, dark: bool) {
+    crate::mobile::set_system_bars(&app, dark);
 }
 
 /// macOS 照片图库导入（默认路径）
@@ -243,7 +308,7 @@ pub fn rescan_source(app: AppHandle, state: State<'_, AppState>, id: i64) -> Res
                 should_stop: &should_stop,
             };
             match kind.as_str() {
-                "folder" | "qq" => {
+                "folder" | "qq" | "mobile" => {
                     let root = root.ok_or("来源缺少路径")?;
                     let provider = source::folder::FolderProvider::new(&kind, PathBuf::from(root), label)?;
                     source::import_from_source(conn, &cache2, &provider, make_opts())

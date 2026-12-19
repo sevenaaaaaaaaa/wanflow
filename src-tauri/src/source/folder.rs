@@ -16,6 +16,7 @@ impl FolderProvider {
         let kind = match kind {
             "folder" => "folder",
             "qq" => "qq",
+            "mobile" => "mobile",
             other => return Err(format!("未知来源类型: {other}")),
         };
         Ok(Self { kind, root, label })

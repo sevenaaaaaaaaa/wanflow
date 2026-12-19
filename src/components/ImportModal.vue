@@ -21,6 +21,7 @@ const tab = ref(props.initialTab);
 const isMac = ref(
   typeof navigator !== "undefined" ? /Mac/i.test(navigator.userAgent) : true,
 );
+const isMobile = ref(false);
 const sources = ref<SourceItem[]>([]);
 const devices = ref<DeviceItem[]>([]);
 const members = ref<FamilyMember[]>([]);
@@ -40,6 +41,7 @@ const KIND_LABEL: Record<string, string> = {
   photos: "照片图库",
   webdav: "网盘",
   qq: "QQ·微信",
+  mobile: "手机相册",
 };
 
 function fmtOffset(sec: number): string {
@@ -70,7 +72,14 @@ async function refreshDevices() {
   devices.value = await api.listDevices();
 }
 onMounted(() => {
-  api.appPlatform().then((p) => (isMac.value = p === "macos")).catch(() => {});
+  api
+    .appPlatform()
+    .then((p) => {
+      isMac.value = p === "macos";
+      isMobile.value = p === "ios" || p === "android";
+      if (isMobile.value && tab.value === "folder") tab.value = "photos";
+    })
+    .catch(() => {});
   void refreshSources();
   void refreshDevices();
   api.familyMembers().then((v) => (members.value = v)).catch(() => {});
@@ -82,6 +91,10 @@ function fail(e: unknown) {
 }
 
 async function pickFolder(kind: "folder" | "qq") {
+  if (isMobile.value) {
+    tab.value = "photos";
+    return;
+  }
   error.value = "";
   const dirPath = await open({
     directory: true,
@@ -92,6 +105,31 @@ async function pickFolder(kind: "folder" | "qq") {
   try {
     busy.value = true;
     await api.importFolder(String(dirPath), kind, name);
+    emit("started");
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function pickMobileMedia() {
+  error.value = "";
+  try {
+    busy.value = true;
+    const picked = await open({
+      multiple: true,
+      title: "选择照片或视频",
+      pickerMode: "media",
+    });
+    if (!picked) {
+      busy.value = false;
+      return;
+    }
+    const paths = (Array.isArray(picked) ? picked : [picked]).map(String).filter(Boolean);
+    if (paths.length === 0) {
+      busy.value = false;
+      return;
+    }
+    await api.importMobileMedia(paths);
     emit("started");
   } catch (e) {
     fail(e);
@@ -242,10 +280,10 @@ defineExpose({ refreshSources, fail });
       </header>
       <div class="body">
         <div class="import-tabs">
-          <button :class="{ on: tab === 'folder' }" @click="tab = 'folder'"><Icon name="folder" :size="14" /> 本地文件夹</button>
-          <button :class="{ on: tab === 'photos' }" @click="tab = 'photos'"><Icon name="image" :size="14" /> 照片图库{{ isMac ? "" : "（仅 macOS）" }}</button>
+          <button v-if="!isMobile" :class="{ on: tab === 'folder' }" @click="tab = 'folder'"><Icon name="folder" :size="14" /> 本地文件夹</button>
+          <button :class="{ on: tab === 'photos' }" @click="tab = 'photos'"><Icon name="image" :size="14" /> {{ isMobile ? "手机相册" : "照片图库" }}{{ isMac || isMobile ? "" : "（仅 macOS）" }}</button>
           <button :class="{ on: tab === 'webdav' }" @click="tab = 'webdav'"><Icon name="cloud" :size="14" /> 网盘 WebDAV</button>
-          <button :class="{ on: tab === 'qq' }" @click="tab = 'qq'"><Icon name="chat" :size="14" /> QQ·微信</button>
+          <button v-if="!isMobile" :class="{ on: tab === 'qq' }" @click="tab = 'qq'"><Icon name="chat" :size="14" /> QQ·微信</button>
           <button :class="{ on: tab === 'manage' }" @click="tab = 'manage'"><Icon name="layers" :size="14" /> 来源 ({{ sources.length }})</button>
         </div>
 
@@ -276,6 +314,16 @@ defineExpose({ refreshSources, fail });
               安装过 osxphotos 则能保留原始文件名；未安装也能导入（用 EXIF 时间，无需任何依赖）。
             </p>
           </template>
+          <template v-else-if="isMobile">
+            <p class="import-desc">
+              从手机系统相册选择照片 / 视频。WanFlow 会把所选项目复制到 App 私有导入区再只读索引；<b>不会修改或删除相册里的原片</b>。<br />
+              拍摄时间优先从文件 EXIF 恢复；视频和不带 EXIF 的图片会按文件时间排序。
+            </p>
+            <button class="primary" :disabled="busy" @click="pickMobileMedia">从相册选择照片 / 视频</button>
+            <p class="hint" style="margin-top: var(--sp-10)">
+              可多选。iOS 使用系统照片选择器，Android 使用系统文件选择器。导入后可在「来源」里查看和重新扫描。
+            </p>
+          </template>
           <template v-else>
             <p class="import-desc">
               直接读取系统「照片」图库目前仅支持 macOS。<br />
@@ -295,6 +343,7 @@ defineExpose({ refreshSources, fail });
           <div class="form-row"><label>密码</label><input v-model="davPass" type="password" placeholder="应用密码/授权码" style="flex: 1" /></div>
           <div class="form-row"><label>远程目录</label><input v-model="davPath" placeholder="留空 = 根目录，如 photos/2023/" style="flex: 1" /></div>
           <p class="hint">密码只存进系统钥匙串，WanFlow 不上传、不落盘。导入的文件复制到本地暂存区并保留原始拍摄时间。</p>
+          <p v-if="isMobile" class="hint">移动端暂不能把 WebDAV 密码持久保存到系统钥匙串；重启后重新扫描该来源可能需要重新导入。</p>
           <button class="primary" :disabled="busy" style="margin-top: var(--sp-8)" @click="importDav">连接并导入</button>
         </div>
 

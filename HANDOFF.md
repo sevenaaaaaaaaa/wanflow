@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— 移动端基础支持（iOS / Android，未发版）
+
+**查出什么**：仓库此前只有移动端图标素材与 `RESEARCH.md` 提及，没有 Tauri 移动入口、原生工程或移动端导入链路；`src-tauri/gen/` 整目录被 `.gitignore` 忽略。
+
+**做到哪**：
+- **原生工程与入口**：`#[cfg_attr(mobile, tauri::mobile_entry_point)]`；生成 `src-tauri/gen/apple`（iOS 15.0，`com.wanflow.app`）与 `src-tauri/gen/android`（minSdk 24 / targetSdk 37）；`.gitignore` 改为只放行两个原生工程源码目录，`build/`、`Externals/`、`jniLibs/`、`.tauri/`、`.gradle/` 等仍忽略。
+- **移动数据落盘**：`lib.rs` 在 Android/iOS 用 `app_data_dir()`（桌面仍用 `app_cache_dir()`），DB / 缩略图 / `mobile_inbox` 都在应用私有区。
+- **手机相册导入链路**：新增 `src-tauri/src/mobile.rs`、命令 `import_mobile_media`、Android 桥接插件 `MobileBridgePlugin.kt`。
+  - 系统选择器多选后复制到应用私有 `mobile_inbox/<YYYYMMDD-HHMMSS>/`，以 `FolderProvider` kind `mobile` 入池（来源标签 `手机相册 · MM-DD HH:mm`），原片只读；重复导入生成独立批次，副本折叠照常生效。
+  - iOS：`tauri-plugin-dialog` 的 `open({multiple:true,pickerMode:"media"})` 返回本地临时副本路径，Rust 复制并保留 mtime（支持 `file://` 与百分号解码、文件名净化/去重）。
+  - Android：`tauri-plugin-dialog` 返回 `content://` URI，由 Kotlin `ContentResolver` 复制进私有区；读取 provider 的 `datetaken` / `date_modified` 写回文件 mtime（Android Photo Picker 不提供原文件名，只给别名如 `22.jpg`，后缀保留；拍摄时间仍正确）。
+  - Rust 单测 3 条（file URL/解码、路径穿越清理、保 mtime 与重名去重）；`commands.rs` 手机导入进度文案、`rescan_source` 接受 `mobile`、`migrations.rs` / `folder.rs` 允许 `mobile`。
+- **移动端界面**：`App.vue` / `api.ts` / `EmptyState.vue` / `ImportModal.vue` / `ExportModal.vue` / `WanpackModal.vue` / `SmartPanel.vue` / `Lightbox.vue` / `Storyline.vue` / `Icon.vue` / `styles.css` / `index.html`。
+  - 空状态与导入弹层改为手机相册入口；顶栏/网格/底部 Dock/选集动作栏/底部弹层/安全区/触控按钮/灯箱关闭按钮/视频占位（新增 `video` 图标）；`viewport-fit=cover`。
+  - 导出目录/整库包/本地 ONNX 等桌面专用入口在手机端给出明确提示；检查更新不向移动端推送桌面安装包。
+  - Android 返回键：先关浮层/大图/选区，网格回故事线，再按退出（需 `capabilities/default.json` 加 `core:app:allow-exit`，漏掉会静默拒绝 `exit`）；`setSystemBars` 切换状态栏/导航栏图标明暗（`applyTheme()` 调用）。
+  - iOS 暗色切换暂隐藏（缺原生状态栏样式桥接，避免暗色下状态栏图标看不清）。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --lib` **123 passed / 0 failed / 2 ignored**。
+- Android 模拟器（`litmus_test`，`-gpu host`）端到端：`npx tauri android build --debug --apk --target aarch64 --ci` → 安装启动 → 空状态 → 系统相册多选 3 项（2 图 1 视频）→ 复制进 `/data/user/0/com.wanflow.app/mobile_inbox/...` → DB `kind=mobile` 3 条且有缩略图 → 网格/故事线/灯箱/选区动作栏/命令面板/暗色主题（状态栏图标白色）均正常；再次导入生成新批次并出现重复徽标；返回键序列验证：弹层关闭 → 网格回故事线 → 故事线退出，网格选区按返回只清选区不切视图；复制后 mtime 保持原拍摄时间（1797693744 / 1797693747）。
+- iOS 模拟器（iPhone 17 Pro，iOS 26.5）：`npx tauri ios build --debug --target aarch64-sim --ci --no-sign` 成功，`simctl install/launch` 成功并截图确认移动端首页布局与 CTA 正常。**限制**：本机 Xcode 缺 Simulator.app GUI 无法点触，系统相册选择器（PHPicker）导入未人工点测；真机签名/上架未配置。
+- 本次 `.vue` 新增行硬编码颜色检查：`✓ 新增行无硬编码颜色`（存量 `EmptyState.vue` / `Storyline.vue` 旧色未动）。
+- 命令与本机环境坑已写入 `STATE.md`「当前环境的坑」：Android 构建 env、iOS SDK/runtime 版本 shim、SwiftShader 截图重影、`adb -s`。
+
+**回滚**：`git revert <本次提交>`；生成的 `src-tauri/gen/` 随提交一起移除；已安装的 Android 调试 APK / iOS 模拟器 App 需手动卸载。无数据库 schema 破坏性变更（只扩展 `mobile` 来源 kind）。
+
+**为什么停**：基础移动端支持已实现并在 Android 模拟器跑通，iOS 构建/启动通过；下一步需真机验收（尤其 iOS 相册选择器、签名发布）后再决定发版与后续打磨。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 发布：跨平台核查 + 安装包
 
 **做到哪**：

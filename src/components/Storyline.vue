@@ -966,7 +966,8 @@ defineExpose({ startTour });
                   :style="{ '--i': i }"
                   :title="frameTitle(m) + ' · 点「换掉」从候选里补一张'"
                 >
-                  <img :src="thumbUrl(m)" :alt="m.filename" draggable="false" />
+                  <img v-if="m.thumb" :src="thumbUrl(m)" :alt="m.filename" draggable="false" />
+                  <div v-else class="slot-ph"><Icon name="video" :size="26" /><span>{{ m.filename }}</span></div>
                   <figcaption v-if="m.burstBest === 1" class="slot-tag">连拍最佳</figcaption>
                   <button class="slot-swap" @click.stop="togglePic(m)">换掉</button>
                 </figure>
@@ -1036,7 +1037,8 @@ defineExpose({ startTour });
                 @dragstart="onDragStart($event, m)"
                 @dragend="onDragEnd"
               >
-                <img :src="thumbUrl(m)" alt="" loading="lazy" draggable="false" />
+                <img v-if="m.thumb" :src="thumbUrl(m)" alt="" loading="lazy" draggable="false" />
+                <div v-else class="frame-ph"><Icon name="video" :size="16" /></div>
                 <span class="f-no">{{ pad2(idx + 1) }}</span>
                 <span v-if="m.burstBest === 1" class="f-badge best">最佳</span>
                 <span v-else-if="burstCount(m) > 1" class="f-badge">×{{ burstCount(m) }}</span>
@@ -1102,7 +1104,8 @@ defineExpose({ startTour });
             <p class="sheet-hint">移出只是把这张照片改回「待定」，不删原图，也可按 ⌘Z 撤销。</p>
             <div class="sheet-grid">
               <div v-for="m in inspectPage.items" :key="m.id" class="sheet-card">
-                <img :src="thumbUrl(m)" :alt="m.filename" loading="lazy" />
+                <img v-if="m.thumb" :src="thumbUrl(m)" :alt="m.filename" loading="lazy" />
+                <div v-else class="sheet-ph"><Icon name="video" :size="22" /></div>
                 <div class="sheet-meta">
                   <span class="sheet-name" :title="m.filename">{{ m.filename }}</span>
                   <button
@@ -1577,6 +1580,20 @@ defineExpose({ startTour });
   100% { opacity: 1; }
 }
 .slot:hover img { transform: scale(1.02); filter: brightness(.9); }
+.slot-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  padding: var(--sp-12);
+  color: var(--text-4);
+  font-size: var(--fs-1);
+  text-align: center;
+  word-break: break-all;
+}
 .slot-tag {
   position: absolute;
   left: 7px;
@@ -1810,6 +1827,7 @@ defineExpose({ startTour });
   transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
 }
 .frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.frame-ph { width: 100%; height: 100%; display: grid; place-items: center; color: var(--text-4); }
 .frame:hover { opacity: 1; transform: translateY(-2px); }
 .frame:active { cursor: grabbing; }
 .frame.picked {
@@ -2311,6 +2329,14 @@ defineExpose({ startTour });
   object-fit: cover;
   display: block;
   background: var(--thumb-bg);
+}
+.sheet-ph {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  background: var(--thumb-bg);
+  color: var(--text-4);
 }
 .sheet-meta {
   display: flex;

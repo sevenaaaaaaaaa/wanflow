@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
+import { api } from "../api";
 import Icon from "./Icon.vue";
 
 const emit = defineEmits<{ pick: [kind: "folder" | "photos"]; checkUpdate: []; restore: [] }>();
@@ -9,6 +10,14 @@ const version = __APP_VERSION__;
 
 const budget = ref(4);
 const shot = ref(false);
+const isMobile = ref(false);
+
+onMounted(() => {
+  api
+    .appPlatform()
+    .then((p) => (isMobile.value = p === "ios" || p === "android"))
+    .catch(() => {});
+});
 
 function choose(n: number) {
   budget.value = n;
@@ -38,19 +47,19 @@ function reset() {
           你只决定 <b>这一页留几张</b>，剩下的交给它。
         </p>
         <div class="doors">
-          <button class="door primary" @click="emit('pick', 'folder')">
-            <Icon name="folder" :size="17" /> 选择照片文件夹
-            <kbd>⌘I</kbd>
+          <button class="door primary" @click="emit('pick', isMobile ? 'photos' : 'folder')">
+            <Icon :name="isMobile ? 'image' : 'folder'" :size="17" /> {{ isMobile ? "从手机相册选择照片 / 视频" : "选择照片文件夹" }}
+            <kbd v-if="!isMobile">⌘I</kbd>
           </button>
-          <button class="door" @click="emit('pick', 'photos')">
+          <button v-if="!isMobile" class="door" @click="emit('pick', 'photos')">
             <Icon name="image" :size="17" /> 从照片图库导入
           </button>
         </div>
-        <button class="restore-link" @click="emit('restore')">
+        <button v-if="!isMobile" class="restore-link" @click="emit('restore')">
           <Icon name="layers" :size="14" /> 已经用 WanFlow 整理过？从整库包恢复…
         </button>
         <p class="fine">
-          支持 QQ / 微信保存的照片 · 自动去重、从文件名恢复拍摄时间 · 随时 ⌘Z 撤销
+          {{ isMobile ? "从系统相册复制导入，不改动相册原片 · 自动去重、恢复拍摄时间" : "支持 QQ / 微信保存的照片 · 自动去重、从文件名恢复拍摄时间 · 随时 ⌘Z 撤销" }}
         </p>
       </div>
 
@@ -90,7 +99,7 @@ function reset() {
     </div>
 
     <ol class="steps">
-      <li><b>01</b><span><strong>导入</strong>文件夹 / 照片图库，只建索引，不搬文件</span></li>
+      <li><b>01</b><span><strong>导入</strong>{{ isMobile ? "系统相册多选后复制进应用私有区，相册原片不动" : "文件夹 / 照片图库，只建索引，不搬文件" }}</span></li>
       <li><b>02</b><span><strong>一天一页</strong>自动挑出这一天的候选，先看整体</span></li>
       <li><b>03</b><span><strong>显影</strong>留下的进精选册，其余转待定，可整组撤销</span></li>
     </ol>
@@ -439,7 +448,23 @@ h1 em {
   .steps { grid-template-columns: 1fr; gap: var(--sp-12); }
 }
 @media (max-width: 680px) {
-  .empty { padding: var(--sp-26) var(--sp-20) var(--sp-34); gap: var(--sp-26); }
+  .empty {
+    align-content: start;
+    overflow-y: auto;
+    padding: calc(env(safe-area-inset-top) + var(--sp-20)) var(--sp-20) calc(env(safe-area-inset-bottom) + var(--sp-34));
+    gap: var(--sp-26);
+  }
+  .empty-head {
+    position: static;
+    flex-wrap: wrap;
+    gap: var(--sp-8);
+  }
+  h1 { font-size: clamp(30px, 9vw, 40px); }
+  .lede { font-size: var(--fs-3); }
+  .lede br { display: none; }
+  .doors { flex-direction: column; align-items: stretch; }
+  .door { justify-content: center; width: 100%; min-height: 48px; }
   .demo { display: none; }
+  .steps { gap: var(--sp-10); }
 }
 </style>

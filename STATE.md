@@ -7,6 +7,8 @@
 
 ## 一句话现状
 
+**移动端基础支持（iOS / Android，未发版）**：补齐 Tauri 移动端工程与入口（`src-tauri/gen/apple`、`src-tauri/gen/android`），数据/缓存落到 `app_data_dir()`；手机相册经系统选择器多选后复制进应用私有 `mobile_inbox/<批次>/`，以 `mobile` 来源入池（原片不动、保留拍摄时间、重复副本可折叠）；前端完成移动端顶栏/底部动作栏/底部弹层/安全区/触控按钮/灯箱关闭/视频占位，Android 支持系统栏明暗与返回键（关浮层→网格回故事线→退出），桌面专用入口（导出目录/整库包/本地 ONNX/桌面更新包）在手机端给出明确提示。Android 模拟器已端到端验证导入/网格/故事线/灯箱/暗色/返回键；iOS 模拟器已构建并验证首页渲染，系统相册选择器尚未人工点测。
+
 **v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
 
 **v0.3.1（2026-12-19 已发版）**：统一素材池第一步落地——`docs/PLAN-v0.3.1-asset-pool.md` 设计稿 + 1A 数据模型与迁移（`6168b1e`）+ 1B SourceProvider 收口（`007a4b1`，已真机冒烟）+ 1C 副本折叠/来源面板（`c41c258`）；第 2 步首片人物/来源/设备筛选与多设备管理（`5199b6f`）；第 2 批项目/智能项目（`cb4c2ce`）；第 3 批按设备时钟偏移批量校时（`7ee2eb9`）；第 4 批照片元数据详情 + 图库收藏筛选（`9d74726`）；第 5 批图库相簿/关键词/人物 facets 筛选（`19a5b7d`）。发布前补齐 macOS/Windows 兼容：模型缓存按平台目录、Windows 路径分隔符、更新检查按系统匹配 `.dmg`/`.exe`/`.msi`、照片图库页在非 macOS 明确提示。`cargo test` **120 passed / 0 failed / 2 ignored**；`typecheck` / `lint` / `build` 通过。macOS dmg `WanFlow_0.3.1_aarch64.dmg` 20,784,901 B（19.82 MiB），sha256 `e8484818beaee9f376a967373dbb9e45e371c765f29533396fb700a7a04ff02d`；Windows `.exe`/`.msi` 由 `.github/workflows/release-windows.yml` 在 windows-latest 构建后上传 Release。
@@ -31,6 +33,7 @@
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
+| 移动端基础支持（iOS / Android） | 未发版：原生工程 + 手机相册导入 + 移动端布局/手势/暗色状态栏/返回键已实现；Android 模拟器端到端通过，iOS 模拟器构建与首页渲染通过 | iOS 真机验证签名/发布与 PHPicker 交互；Android 真机验证系统相册选择器与返回键；Android Photo Picker 只暴露别名文件名（后缀保留、拍摄时间已保留）；iOS 暗色切换暂隐藏（缺状态栏样式桥接） | Claude Code（2026-12-19） |
 | v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | **已发版**：1A/1B/1C + 第 2 步首片 + 第 2–5 批全部合入（`6168b1e`、`007a4b1`、`c41c258`、`5199b6f`、`cb4c2ce`、`7ee2eb9`、`9d74726`、`19a5b7d`）；Windows 兼容修正与发布工作流已加 | 真机验收第 2–5 批与 Windows 安装包；跨副本决策/标签/相册合并需单列 dry-run 方案；下一步 WebDAV/NAS 远端引用式或时间证据诊断 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
 | 入口与上手引导 | 3ab32be 已提交，等用户试用反馈 | 首次运行 tour 在真实库（无 `?empty`）下是否还会被已有 localStorage 跳过 | DSH / lead |
@@ -56,12 +59,13 @@
 
 ## 下一步（按先后顺序）
 
-0. **试用 v0.2.4 的 5 个变化**：导入一次看回执数量；点分析看百分比是否从 0 递增；断网导出看是否提示中文；点三个危险按钮看是否先弹确认；亮色主题下悬停缩略图看留/弃/星是否清晰。
-1. **用真实家庭照片校准场景阈值**：准备一批含「同场景多拍 / 跨设备同一天」的照片 + `labels.csv`，跑 `WF_CALIB_DIR=<目录> cargo test --test scene_calibration -- --ignored --nocapture`；按合并率 ≥80%、误并 ≤10% 选 `min_sim / max_gap / max_span`，再改 `SceneParams` 默认值并重建场景。
-2. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
-3. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
-4. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
-5. **验收 v0.3.1 安装包**：macOS dmg 与 Windows `.exe`/`.msi` 各装一次；重点点一遍第 2–5 批（项目/校时/详情/图库筛选）与 Windows 模型下载路径。之后继续蓝图 v0.3（本地加密库 / 视觉审计 Top4-B / 演示样片升级）。
+0. **移动端真机验收（iOS / Android，未发版）**：Android 真机走一遍相册多选导入/重复导入折叠/返回键/暗色系统栏；iOS 在带完整 Simulator 或真机的环境点一遍系统相册多选导入，并补签名/上架配置。之后再做 iOS 暗色状态栏桥接与 Android 相册原文件名（可选）。
+1. **试用 v0.2.4 的 5 个变化**：导入一次看回执数量；点分析看百分比是否从 0 递增；断网导出看是否提示中文；点三个危险按钮看是否先弹确认；亮色主题下悬停缩略图看留/弃/星是否清晰。
+2. **用真实家庭照片校准场景阈值**：准备一批含「同场景多拍 / 跨设备同一天」的照片 + `labels.csv`，跑 `WF_CALIB_DIR=<目录> cargo test --test scene_calibration -- --ignored --nocapture`；按合并率 ≥80%、误并 ≤10% 选 `min_sim / max_gap / max_span`，再改 `SceneParams` 默认值并重建场景。
+3. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
+4. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
+5. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
+6. **验收 v0.3.1 安装包**：macOS dmg 与 Windows `.exe`/`.msi` 各装一次；重点点一遍第 2–5 批（项目/校时/详情/图库筛选）与 Windows 模型下载路径。之后继续蓝图 v0.3（本地加密库 / 视觉审计 Top4-B / 演示样片升级）。
 
 ## 阻塞 / 需要人决定
 
@@ -79,11 +83,14 @@
 - 改 Rust 必须 `npm run tauri dev`，只 `npm run dev` 看不到 Rust 侧改动。
 - 原图非破坏：任何「整理」类改动都要先 dry-run 预览，且不得写源文件。导出目录**不能**放在来源目录里（`export.rs` 会拒绝）。
 - 前端已接入 `vue-tsc` + `eslint` + `prettier`（`npm run typecheck` / `npm run lint` 已进 CI），Rust 侧已加 `src-tauri/rustfmt.toml`；为避免大规模无意义 diff，存量文件未做全量重排，改哪文件对哪文件执行格式化即可。
+- **移动端构建**：Android 需 `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ANDROID_HOME=$HOME/Library/Android/sdk NDK_HOME=$HOME/Library/Android/sdk/ndk/27.0.12077973`，Cargo 用 `$HOME/.cargo/bin` 优先（避免 Homebrew cargo 缺 Rust 目标）；iOS 本机 Xcode SDK 27.3 与模拟器 runtime 26.5 版本不匹配，CLI 校验需临时 `xcrun` shim（见 HANDOFF 2026-12-19 移动端条目），且本机缺 Simulator.app GUI，只能 `simctl` 安装/启动/截图，无法点触 UI。
+- **Android 模拟器**：多台设备时命令加 `adb -s emulator-5554`；`-gpu swiftshader_indirect` 在本机会让 WebView 截图出现重复拼贴（DOM 正常），改用 `-gpu host`（可加 `-no-window`）即恢复；`src-tauri/gen/android`、`src-tauri/gen/apple` 只提交源码，`build/`、`Externals/`、`jniLibs/`、`.tauri/`、`.gradle/` 等构建产物不入库。
 
 ## 最近三次变更
 
 | 日期 | 做了什么 | 回滚方式 |
 |---|---|---|
+| 2026-12-19 | `feat`: 移动端基础支持（iOS/Android 原生工程、手机相册导入入池、移动端布局/手势/暗色状态栏/返回键、桌面专用入口提示） | `git revert <本次提交>`；生成的 `src-tauri/gen/` 一并回退，已安装的移动端调试包需卸载 |
 | 2026-12-19 | `chore`: 发布 v0.3.1（统一素材池 + 第 2–5 批 + macOS/Windows 兼容 + Windows 构建工作流） | 发新版本修，**不删 tag** |
 | 2026-12-19 | `fix`: 补 macOS/Windows 跨平台兼容（模型缓存目录、照片图库提示、路径分隔符、更新检查安装包匹配） | `git revert <本次提交>` |
 | 2026-12-19 | `feat`: 照片图库相簿/关键词/人物筛选（facets + ListQuery + 智能项目 + 网格图库下拉） | `git revert <本次提交>`（无 schema 改动） |

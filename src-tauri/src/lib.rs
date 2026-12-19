@@ -9,6 +9,7 @@ pub mod faces;
 mod family;
 mod chat;
 mod meta;
+mod mobile;
 pub mod migrations;
 mod projects;
 pub mod phash;
@@ -28,10 +29,16 @@ pub mod webdav;
 use std::sync::Mutex;
 use tauri::Manager;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(mobile::plugin())
         .setup(|app| {
+            // 桌面端沿用缓存目录；移动端放进持久化数据目录，避免系统清理缓存时把图库库文件带走。
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let cache = app.path().app_data_dir()?;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let cache = app.path().app_cache_dir()?;
             std::fs::create_dir_all(&cache)?;
             let thumbs = cache.join("thumbs");
@@ -78,7 +85,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_platform,
+            commands::set_system_bars,
             commands::import_folder,
+            commands::import_mobile_media,
             commands::import_photos_library,
             commands::import_photos_library_at,
             commands::import_webdav,
