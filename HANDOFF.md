@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 发布：跨平台核查 + 安装包
+
+**做到哪**：
+- 核查第 1–5 批跨 mac / Windows：后端 SQLite（含 JSON1）、项目/校时/元数据/筛选逻辑均与平台无关；发现并修复跨平台缺口：
+  - `clip.rs`：模型缓存目录按平台选择（macOS `Library/Caches`、Windows `%LOCALAPPDATA%\com.wanflow.app\models`、Linux `XDG_CACHE_HOME`），不再写死 `HOME`。
+  - `source/photos.rs` + `commands.rs::app_platform` + `ImportModal.vue`：非 macOS 不再露出会失败的图库导入；页面明确提示仅 macOS，并引导 Windows 用 iCloud 本地目录 +「本地文件夹」。`home_dir` 增加 `USERPROFILE` 回退。
+  - 路径兼容：`ImportModal` / `TaskProgress` / `ExportModal` 路径切分兼容 `\`；`analyze.rs::short_name` 兼容 Windows；`migrations.rs::trim_trailing_slash`、`wanpack.rs::remap_one` 兼容反斜杠；`export.rs` 测试去掉 Unix 专属权限 API 依赖并让路径断言跨平台。
+  - `api.ts::checkUpdate`：按 `navigator.userAgent` 选择 Windows `.exe`/`.msi`、macOS `.dmg`（避免 Windows 用户被导向 dmg）。
+- 版本升 **v0.3.1**：`package.json` / `package-lock.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`；`CHANGELOG.md` 新增 v0.3.1 条目；`docs/发布与更新.md` 补 Windows 构建流程。
+- 新增 `.github/workflows/release-windows.yml`（tag `v*` 或手动触发，windows-latest 跑 `cargo test --lib` + `npm run tauri build`，上传 `.exe`/`.msi` artifact）。
+- 构建 macOS 安装包并发布 GitHub Release v0.3.1；Windows 安装包由 Actions 构建后上传同一 Release。
+
+**验证**：
+- `npm run typecheck`、`npm run lint`、`npm run build` 通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：**120 passed / 0 failed / 2 ignored**。
+- macOS dmg `WanFlow_0.3.1_aarch64.dmg` 20,784,901 B，sha256 `e8484818beaee9f376a967373dbb9e45e371c765f29533396fb700a7a04ff02d`（`hdiutil verify` 通过，Info.plist 版本 0.3.1）；Windows artifact 见 STATE.md 与 Release 资产。
+- 本报告只含代码与构建验证；未做真机 UI 点测。
+
+**回滚**：`git revert <跨平台修正 sha> <发布 sha>`；已发布 tag 不删，发新版本修。
+
+**为什么停**：v0.3.1 跨平台修正完成并发版；下一步真机验收第 2–5 批与 Windows 安装包，再推进 WebDAV/NAS 远端引用式或时间证据诊断。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 第 5 批：照片图库相簿 / 关键词 / 人物筛选
 
 **做到哪**：

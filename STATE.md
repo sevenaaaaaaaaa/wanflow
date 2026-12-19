@@ -9,7 +9,7 @@
 
 **v0.2.9（2026-12-19 已发版）**：在 v0.2.8 之上发布 6 项功能/工程提交——工程护栏（`vue-tsc` + ESLint + Prettier + `rustfmt.toml` 并入 CI，顺手修掉 2 处静默前端真 bug）；标签 v1.1（缩略图标签 chip + 网格常驻标签筛选条）；批量移出精选集 + 按精选集视图浏览（`ListQuery.album_id` + `AlbumModal` 移出 + Dock「移出本册」+ `SmartPanel` 跳转网格）；`.wanpack --with-media` 二期（64 KB 流式 store-only ZIP 读写 + 原片打包/解包 SHA256 校验 + 恢复 dry-run）；M4 本地 ONNX 美学质量模型（`quality_onnx.rs` 兼容 NIMA 10 档分布与 MUSIQ 单标量，自适应 NCHW/NHWC，一键下载/本地 `.onnx` 导入，未装时自动回退纯 CV）；P2 体验打磨（去 `dry-run` 清晰度术语、故事线常驻导入入口、精选册点开整页与单张移出）。`cargo test` **96 passed / 0 failed / 2 ignored**；`npm run typecheck` / `npm run lint` / `npm run build` 全绿。安装包 `WanFlow_0.2.9_aarch64.dmg` 20,681,919 B（19.72 MiB），sha256 `f6c56933d90411a737346137daabddaddc01e5623bbd0c11288da0ae8e5ecb73`，GitHub Release Latest 已上传；本机 `/Applications/WanFlow.app` 已更新为 0.2.9（旧 0.2.3 备份 `/tmp/WanFlow-backup-0.2.3.app`）。
 
-**v0.3.1 进行中（未发版）**：设计稿 `docs/PLAN-v0.3.1-asset-pool.md`（`1dc8900`）；**1A 数据模型与迁移已完成**（`6168b1e`）；**1B SourceProvider 抽象与导入收口已完成**（`007a4b1`）；已真机冒烟 1B。**1C 资产视图最小可用已完成**（`c41c258`：`collapseDuplicates` 折叠视图 + `assetCarriers` 副本来源面板，Dock 开关默认关）。**第 2 步首片**（`5199b6f`）：`list_media` 新增 `person_id` / `source_id` / `device_id` 筛选；设备管理（新建、改名、归属家人、来源改绑设备）；`FamilyPanel` / `ImportModal`「看照片」联动网格筛选条；`family_remove` 删除家人前清空设备归属。**第 2 批 · 项目/智能项目容器**（`cb4c2ce`）：新增 `projects` / `project_members` 表与 `projects` 模块（列表/新建/改名/删除/加入/移出）；手工项目按成员汇总，智能项目保存筛选条件（`ProjectQuery`）随决策/人物/标签等变化自动计数；`ListQuery.project_id` 支持按项目浏览；前端新增 `ProjectModal`、顶栏「项目」入口、筛选条 chip、Dock「项目」按钮与「把当前筛选存成智能项目」。**第 3 批 · 按设备时钟偏移校时**（`7ee2eb9`）：新增 `device_time` 模块（`set_device_clock_offset` / `device_time_preview` / `device_time_apply`），按 `devices.clock_offset_sec`（正=设备快）对设备关联照片做 dry-run 预览与批量修正（−偏移），已有生效时间修正或超出合理范围的跳过；写入 `time_overrides` 可撤销；前端新增 `DeviceTimeModal`，导入中心设备行加「校时」入口与已保存偏差显示。**第 4 批 · 照片元数据与图库收藏**（`9d74726`）：`MediaItem.metadata` 回填相机 / 软件 / EXIF 时区偏移 / GPS 与来源系统元数据（Photos `carriers.meta_json`：收藏/标题/描述/人物/关键词/相簿/地点/UUID）；`ListQuery.favorite_only` 及智能项目支持「仅照片图库收藏」筛选；灯箱新增「详情」面板，网格顶栏与命令面板/Dock 可切换收藏筛选。**第 5 批 · 照片图库相簿 / 关键词 / 人物筛选**：新增 `photos_meta_facets`（从 Photos 副本 meta_json 聚合相簿、关键词、人物及数量，每类最多 200 个）；`ListQuery` 及智能项目支持 `photos_album` / `photos_keyword` / `photos_person`（`json_each` 精确匹配 + SQL 转义防注入）；网格筛选条新增「图库」分组下拉（相簿/关键词/人物）并联动智能项目保存与计数。`cargo test` **120 passed / 0 failed / 2 ignored**；`typecheck` / `lint` / `build` 通过。下一步：真机验收第 2–5 批；继续 WebDAV/NAS 远端引用式或时间证据诊断。
+**v0.3.1（2026-12-19 已发版）**：统一素材池第一步落地——`docs/PLAN-v0.3.1-asset-pool.md` 设计稿 + 1A 数据模型与迁移（`6168b1e`）+ 1B SourceProvider 收口（`007a4b1`，已真机冒烟）+ 1C 副本折叠/来源面板（`c41c258`）；第 2 步首片人物/来源/设备筛选与多设备管理（`5199b6f`）；第 2 批项目/智能项目（`cb4c2ce`）；第 3 批按设备时钟偏移批量校时（`7ee2eb9`）；第 4 批照片元数据详情 + 图库收藏筛选（`9d74726`）；第 5 批图库相簿/关键词/人物 facets 筛选（`19a5b7d`）。发布前补齐 macOS/Windows 兼容：模型缓存按平台目录、Windows 路径分隔符、更新检查按系统匹配 `.dmg`/`.exe`/`.msi`、照片图库页在非 macOS 明确提示。`cargo test` **120 passed / 0 failed / 2 ignored**；`typecheck` / `lint` / `build` 通过。macOS dmg `WanFlow_0.3.1_aarch64.dmg` 20,784,901 B（19.82 MiB），sha256 `e8484818beaee9f376a967373dbb9e45e371c765f29533396fb700a7a04ff02d`；Windows `.exe`/`.msi` 由 `.github/workflows/release-windows.yml` 在 windows-latest 构建后上传 Release。
 
 **v0.2.8（2026-11-23）· 可用性清理第三波**：智能面板结果可直接「加入选区」（语义搜索 / 智能精选 / 对话选片 / 精选集详情四处）；历史抽屉逐条撤销（新增 `undo_to`：点哪条撤到哪条之前，点已撤销的重做到那条），并修掉「智能初筛」撤销后建议不回 pending 的真 bug；网格 Shift+方向键 / Shift+点击 / Esc 改成区间替换（能缩能清），补 `role=listbox` + `aria-activedescendant`，P/X/U/星级有选区时作用于整个选区。`cargo test` 88 passed / 0 failed / 2 ignored；dmg `WanFlow_0.2.8_aarch64.dmg` 17.17 MiB。
 
@@ -31,7 +31,7 @@
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
-| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿 `1dc8900`；1A `6168b1e`；1B `007a4b1` + 真机冒烟；1C `c41c258`；第 2 步首片 `5199b6f`（人物/来源/设备筛选 + 多设备管理）；**第 2 批**：项目/智能项目容器（`cb4c2ce`）；**第 3 批**：按设备时钟偏移校时（`7ee2eb9`）；**第 4 批**：照片元数据详情 + 图库收藏筛选（`9d74726`）；**第 5 批**：图库相簿/关键词/人物筛选（`photos_meta_facets`、`photos_album/keyword/person`、筛选条「图库」下拉），通过 120 项 Rust 测试与前端检查 | 真机验收第 2–5 批；跨副本决策/标签/相册合并需单列 dry-run 方案；下一步 WebDAV/NAS 远端引用式或时间证据诊断 | Claude Code（2026-12-19） |
+| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | **已发版**：1A/1B/1C + 第 2 步首片 + 第 2–5 批全部合入（`6168b1e`、`007a4b1`、`c41c258`、`5199b6f`、`cb4c2ce`、`7ee2eb9`、`9d74726`、`19a5b7d`）；Windows 兼容修正与发布工作流已加 | 真机验收第 2–5 批与 Windows 安装包；跨副本决策/标签/相册合并需单列 dry-run 方案；下一步 WebDAV/NAS 远端引用式或时间证据诊断 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
 | 入口与上手引导 | 3ab32be 已提交，等用户试用反馈 | 首次运行 tour 在真实库（无 `?empty`）下是否还会被已有 localStorage 跳过 | DSH / lead |
 | 故事线视觉语言 | d5e19d2 相纸/暗房版已提交，等用户试用 | 截图用的是 DEV SVG 样片；真实照片下纸面白平衡、照片密度、颗粒强度还要再校 | DSH / lead |
@@ -61,7 +61,7 @@
 2. **试用入口与引导**：`npm run tauri dev` → 首次进入应自动出现 4 步引导；跟着点一天、改张数、按显影，看它是否自动前进；`?` 可重放。再到空库（浏览器 `/?empty`）玩一遍右侧示例页，确认两个导入按钮各自落到正确 tab。
 3. **试用故事线**：`npm run tauri dev` → 顶栏「故事线」/⌘1 → 方向键换天、1–6 改张数、Enter 显影、⌘Z 撤销；确认「精选册」页码与「已显影 N 天」同步，并看真实照片下纸张/排版是否还「假」。
 4. **GUI 手测导出**：`npm run tauri dev` → 选几张 → 顶栏「导出」→ 选目录 → 预览 → 导出，确认进度条、清单文件 `.wanflow-export.json`、重复运行不产生 `_2` 副本。
-5. **发版 v0.2.9（可选）或继续蓝图 v0.3**：本地加密库 / 视觉审计 Top4-B（4pt 网格收敛）/ 演示样片升级（Top5）；本机 `/Applications/WanFlow.app` 目前仍为 0.2.3，可在真机验收后一并打包更新。
+5. **验收 v0.3.1 安装包**：macOS dmg 与 Windows `.exe`/`.msi` 各装一次；重点点一遍第 2–5 批（项目/校时/详情/图库筛选）与 Windows 模型下载路径。之后继续蓝图 v0.3（本地加密库 / 视觉审计 Top4-B / 演示样片升级）。
 
 ## 阻塞 / 需要人决定
 
@@ -84,6 +84,8 @@
 
 | 日期 | 做了什么 | 回滚方式 |
 |---|---|---|
+| 2026-12-19 | `chore`: 发布 v0.3.1（统一素材池 + 第 2–5 批 + macOS/Windows 兼容 + Windows 构建工作流） | 发新版本修，**不删 tag** |
+| 2026-12-19 | `fix`: 补 macOS/Windows 跨平台兼容（模型缓存目录、照片图库提示、路径分隔符、更新检查安装包匹配） | `git revert <本次提交>` |
 | 2026-12-19 | `feat`: 照片图库相簿/关键词/人物筛选（facets + ListQuery + 智能项目 + 网格图库下拉） | `git revert <本次提交>`（无 schema 改动） |
 | 2026-12-19 | `feat`: 照片元数据详情（相机/GPS/Photos 收藏/相簿/关键词等）与图库收藏筛选 | `git revert <本次提交>`（无 schema 改动，仅接口新增字段） |
 | 2026-12-19 | `feat`: 按设备时钟偏移批量校时（dry-run 预览 + 跳过已有修正 + 可撤销，导入中心「校时」入口） | `git revert <本次提交>`（只新增 `time_overrides`/`actions` 记录，可撤销；`devices.clock_offset_sec` 为既有列） |
