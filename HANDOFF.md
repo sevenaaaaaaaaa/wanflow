@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-19 · Claude Code · 开发机（macOS）—— v0.3.1 统一素材池设计稿
+
+**做到哪**：新增 `docs/PLAN-v0.3.1-asset-pool.md`，把路线图第 1 步拆成可落地的设计：`assets/carriers/devices/import_batches` + `sources/media` 追加列、`asset_pool_v1` 迁移与备份、`SourceProvider` 抽象、Photos/WebDAV 元数据、分期 1A/1B/1C、代码改动清单、测试与回滚。
+
+**为什么停**：设计稿写完，等待用户确认开始 1A（数据模型与迁移）；未改任何业务代码。
+
+**下一个动作**：用户确认后按文档实现 1A：`db.rs` 建表/加列 + `migrations.rs` 回填 + 单测，不动现有行为。
+
+**别踩**：`MEDIA_COLS` 列序不要动（`smart.rs` 按下标读列）；迁移前必须先 `VACUUM INTO` 备份；旧重复来源不自动删除。
+
+**验证方式**：本次仅文档；后续实现按 `docs/PLAN-v0.3.1-asset-pool.md` 第九节命令。
+
+**未提交的改动**：`docs/PLAN-v0.3.1-asset-pool.md`、`STATE.md`、`HANDOFF.md`。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— 发版 v0.2.9
 
 **做到哪**：把 v0.2.8 之后的六项提交（`f1ec2ba` 工程护栏 / `3727b23` 标签 v1.1 / `aed14d5` 批量移出与按精选集浏览 / `f6dceb9` wanpack `--with-media` / `c76a514` ONNX 质量模型 / `0b50853` P2 体验打磨）连同 `82ad34c` 一起发版。

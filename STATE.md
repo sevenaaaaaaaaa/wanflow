@@ -29,6 +29,7 @@
 
 | 事项 | 状态 | 卡在哪 | 谁在做 |
 |---|---|---|---|
+| v0.3.1 统一素材池（Asset/Carrier/Source/Device/Batch） | 设计稿已落盘 `docs/PLAN-v0.3.1-asset-pool.md`，待确认后按 1A→1B→1C 实施 | 等用户点头开始写代码 | Claude Code（2026-12-19） |
 | 故事线视图 | 0072d5a 基础版 + de37a90 去特效版，等用户试用反馈 | 需要 `npm run tauri dev` 真实库手测；演示样片仍是 SVG 生成，真实照片下才能判断 | DSH / lead |
 | 入口与上手引导 | 3ab32be 已提交，等用户试用反馈 | 首次运行 tour 在真实库（无 `?empty`）下是否还会被已有 localStorage 跳过 | DSH / lead |
 | 故事线视觉语言 | d5e19d2 相纸/暗房版已提交，等用户试用 | 截图用的是 DEV SVG 样片；真实照片下纸面白平衡、照片密度、颗粒强度还要再校 | DSH / lead |
