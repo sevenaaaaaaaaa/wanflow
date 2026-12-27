@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-27 · Claude Code · 开发机（macOS）—— 发布 v0.4.0（全平台 + iCloud）
+
+**为什么做**：用户要求一次性补齐本地 app、GitHub 全平台发布与 iCloud IPA/APK，并约定以后说「发布」就按此执行、1.0 前不做每日 nightly 预发布。
+
+**做到哪**：
+- **版本与提交**：版本号升到 `0.4.0`（`package.json` / `package-lock.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` / iOS `project.yml` + `Info.plist`，`tauri.properties` 由构建生成），`CHANGELOG.md` 新增 v0.4.0 条目；提交 `5d2d6ea chore: 发布 v0.4.0（跨设备同步 + 移动端）`，打 tag `v0.4.0`，推 `main` + tag，创建 GitHub Release `v0.4.0`（Latest）。
+- **全平台产物**：
+  - macOS `WanFlow_0.4.0_aarch64.dmg` 21,392,603 B，sha256 `e7bd5d09959c48d87d8ee45bc1b35d6fa9c18acddb4a9ec92362e258c5f7a5d8`（`tauri build` 的 dmg 步骤因挂载忙失败，清理 disk9 后用 `hdiutil create` 重新打包）。
+  - Windows `.exe`/`.msi` 由 `release-windows.yml` 在 windows-latest 构建并上传（首次 tag 触发的运行遇同步测试桩 Windows 偶发断连；定位为监听 socket 非阻塞模式被 accept 继承，测试桩连接补 `set_nonblocking(false)`，测试代码提交 `1275784` 推 main 后 workflow_dispatch 构建成功）。
+  - Android `WanFlow_0.4.0_arm64.apk` 64,113,973 B，sha256 `b73a4f2ce50a4ecb799e6c40195d2234bf2b28dec9b55ff481a1649fbd73ea41`（`tauri android build --apk --target aarch64 --ci` 生成 unsigned，`zipalign` + `apksigner` 用 `~/.android/debug.keystore` 签名，仅适合侧载）；已上传 Release 并复制到 iCloud Drive 根目录。
+  - iOS `WanFlow_0.4.0_unsigned.ipa` 15,956,752 B，sha256 `91a65a72738a6b1735963b5e743f4491616d186b10db85a99cab6bdd0ffcfd`（`tauri ios build --target aarch64 --ci --no-sign`，未签名）；已上传 Release 并复制到 iCloud Drive 根目录。
+  - iCloud Drive 根目录另有 `WanFlow-0.4.0.sha256`。
+- **本地 app**：`/Applications/WanFlow.app` 已替换为 0.4.0（旧 0.2.9 备份 `/tmp/WanFlow-backup-0.2.9.app`），并已启动验证进程。
+- **文档/约定**：`docs/发布与更新.md` 增补「全平台发布清单」（含 hdiutil 兜底、Android 签名、iOS 未签名 IPA、iCloud 复制、本地替换、nightly 约定）；`docs/同步与协作.md` 标题去掉「未发版」；写入长期记忆「发布流程约定」。仓库当前无 nightly workflow，无需禁用，1.0 前也不要新增。
+- **注意**：tag `v0.4.0` 指向 `5d2d6ea`，其后 `main` 上的 `1275784` 仅改 `#[cfg(test)]` 测试桩，不进入发布二进制；Windows 安装包由 main 构建（与 tag 的差异仅为测试代码）。
+
+**验证**：
+- 发布前：`cargo test --lib` 130 passed / 0 failed / 2 ignored；`node --test` 3 passed；`npm run typecheck` / `lint` / `build` 通过。
+- 产物核对：dmg 与 `/Applications/WanFlow.app` 的 `CFBundleShortVersionString` 均为 `0.4.0`；APK `aapt2 dump badging` 显示 `com.wanflow.app`、versionCode 4000、versionName 0.4.0、native-code arm64-v8a，`apksigner verify` 通过；IPA 解包含 `Payload/WanFlow.app`，Info.plist 0.4.0，`codesign` 确认未签名。
+- Windows workflow 结果见 Release assets（`.exe` / `.msi`）。
+
+**回滚**：`git revert 5d2d6ea`（版本回退/撤销发布提交）；`git revert 1275784`（撤销测试修复）；已发布 tag 不删，有问题发新版本修；本机可恢复旧 app：`rm -rf /Applications/WanFlow.app && cp -R /tmp/WanFlow-backup-0.2.9.app /Applications/WanFlow.app`；iCloud 文件与 GitHub Release 资产需手动删除。
+
+**为什么停**：全平台发布与分发已完成（GitHub Release `v0.4.0` 五个资产齐全，iCloud 已放 IPA/APK/SHA256，本地 app 已更新启动），等待用户在真机安装验收。
+
 ## 2026-12-19 · Claude Code · 开发机（macOS）—— 跨设备同步与协作（三种承载，未发版）
 
 **为什么做**：跨设备联动需要云服务 / 网盘 / NAS 承载“工程文件”（取舍、星级、时间、标签、精选集、项目），要求所有平台都能同步、协作、合并修改，同时守住原图非破坏第一原则（只同步旁车元数据，原图一字节不动）。
