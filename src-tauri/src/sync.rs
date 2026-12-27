@@ -3108,6 +3108,9 @@ mod tests {
         mut stream: std::net::TcpStream,
         state: &Arc<Mutex<StubState>>,
     ) -> std::io::Result<()> {
+        // 监听 socket 设为非阻塞；部分平台 accept 出来的连接会继承该模式，
+        // 导致 Windows 上 read_line 偶发 WouldBlock 而直接断开连接。
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut line = String::new();
