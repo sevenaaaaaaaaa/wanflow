@@ -14,6 +14,7 @@ src-tauri/gen/*
 .zcode/
 .claude/
 .codex/
+.mimosa/
 
 # 本地数据库与缓存
 *.db

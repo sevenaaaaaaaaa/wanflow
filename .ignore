@@ -1,0 +1,15 @@
+# Ripgrep / Agent search exclusions
+node_modules/
+dist/
+src-tauri/target/
+target/
+DerivedData/
+.mimosa/
+.video_agent/
+tmp/
+package-lock.json
+pnpm-lock.yaml
+Cargo.lock
+*.min.js
+*.min.css
+*.map
